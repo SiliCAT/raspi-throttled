@@ -22,15 +22,21 @@ env:
   KPKGVER: 6.12.107-1
   KABI: 6.12.107+deb13
   SNAPSHOT: 20260901T000000Z
-  # Bootstrap tag: record the immutable digest; pin after the first successful S2 run.
-  BUILD_IMAGE: debian:trixie-slim
+  # Verified in S2 run 46628906604.
+  BUILD_IMAGE: debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 jobs:
-  environment:
-    name: S2 / exact Debian arm64 build environment
+  build:
+    name: S2 + S3 / exact ABI build and static verification
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
       - name: Resolve native arm64 build container
         shell: bash
         run: |
@@ -38,17 +44,23 @@ jobs:
           test "$(uname -m)" = aarch64
           docker pull --platform linux/arm64 "$BUILD_IMAGE"
           image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$BUILD_IMAGE")"
+          test "$image" = "$BUILD_IMAGE"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
           printf 'BUILD_DIGEST=%s\n' "$image" >> "$GITHUB_ENV"
           printf 'Build image: %s\n' "$image"
 
-      - name: Install and verify exact ABI from signed Debian Snapshot indexes
+      - name: Verify S2 environment and build and validate S3 module
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/raspi-throttled-dist"
+          source_sha="$(git rev-parse HEAD)"
+          printf 'source_sha=%s\n' "$source_sha" >> "$GITHUB_ENV"
           docker run --rm -i --platform linux/arm64 \
             -e KVER -e KPKGVER -e KABI -e SNAPSHOT -e BUILD_DIGEST \
-            -e DEBIAN_FRONTEND=noninteractive \
+            -e DEBIAN_FRONTEND=noninteractive -e "SOURCE_SHA=$source_sha" \
+            -v "$GITHUB_WORKSPACE:/source:ro" \
+            -v "$RUNNER_TEMP/raspi-throttled-dist:/dist" \
             -v /etc/ssl/certs/ca-certificates.crt:/host-ca.crt:ro \
             "$BUILD_DIGEST" bash -seuo pipefail <<'SCRIPT'
           test "$(dpkg --print-architecture)" = arm64
@@ -130,5 +142,75 @@ jobs:
           gcc-14 --version
           make --version
           dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
-          printf '\nS2 environment checks passed; no module compiled or loaded.\n'
+          printf '\nS2 environment checks passed.\n'
+
+          # Build from a clean, writable copy of the two reviewed source files.
+          work="$(mktemp -d)"
+          install -m 0644 /source/Makefile /source/raspi-throttled.c "$work/"
+          make -C "$headers" M="$work" ARCH=arm64 CC=gcc-14 modules
+          ko="$work/raspi-throttled.ko"
+          test -s "$ko"
+
+          # Static checks only; never load the module on the hosted runner.
+          export LC_ALL=C
+          readelf -h "$ko" | tee /dist/elf-header.txt
+          grep -Eq 'Class:[[:space:]]+ELF64' /dist/elf-header.txt
+          grep -Eq 'Data:.*little endian' /dist/elf-header.txt
+          grep -Eq 'Type:[[:space:]]+REL' /dist/elf-header.txt
+          grep -Eq 'Machine:[[:space:]]+AArch64' /dist/elf-header.txt
+          modinfo "$ko" | tee /dist/modinfo.txt
+          test "$(modinfo -F name "$ko")" = raspi_throttled
+          test "$(modinfo -F license "$ko")" = 'GPL v2'
+          test "$(modinfo -F description "$ko")" = 'Read-only Raspberry Pi firmware throttling status'
+
+          # Compare full vermagic against a module shipped in the exact Debian image.
+          reference="$(find "/lib/modules/$KVER/kernel" -type f \( -name '*.ko' -o -name '*.ko.xz' -o -name '*.ko.zst' -o -name '*.ko.gz' \) -print -quit)"
+          test -n "$reference"
+          expected="$(modinfo -F vermagic "$reference")"
+          actual="$(modinfo -F vermagic "$ko")"
+          test -n "$expected"
+          test "$actual" = "$expected"
+          case "$actual" in "$KVER "*) ;; *) exit 1 ;; esac
+          printf 'reference=%s\nexpected=%s\nactual=%s\n' "$reference" "$expected" "$actual" | tee /dist/vermagic.txt
+
+          # Check all CRCs embedded in the actual module against target Module.symvers.
+          modprobe --dump-modversions "$ko" | sort -k2,2 | tee /dist/modversions.txt
+          test -s /dist/modversions.txt
+          awk '
+            NR==FNR { crc[$2]=tolower($1); next }
+            NF!=2 || !($2 in crc) || tolower($1)!=crc[$2] {
+              print "CRC mismatch or invalid record: " $0 > "/dev/stderr"; bad=1; next
+            }
+            { seen[$2]=1; n++ }
+            END {
+              split("module_layout rpi_firmware_property_list rpi_firmware_put rpi_firmware_find_node rpi_firmware_get", required, " ")
+              for (i in required) if (!(required[i] in seen)) {
+                print "Missing required versioned symbol: " required[i] > "/dev/stderr"; bad=1
+              }
+              print "Validated versioned references: " n
+              if (bad || !n) exit 1
+            }
+          ' "$headers/Module.symvers" /dist/modversions.txt
+
+          install -m 0644 "$ko" /dist/raspi-throttled.ko
+          {
+            printf 'source_commit=%s\nimage=%s\nsnapshot=%s\nkernel=%s\npackage_version=%s\narch=arm64\n' \
+              "$SOURCE_SHA" "$BUILD_DIGEST" "$SNAPSHOT" "$KVER" "$KPKGVER"
+            printf 'reference_vermagic=%s\n' "$expected"
+            gcc-14 --version
+            make --version
+            dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
+          } > /dist/build-info.txt
+          cd /dist
+          sha256sum raspi-throttled.ko build-info.txt elf-header.txt modinfo.txt vermagic.txt modversions.txt > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          printf '\nS3 static checks passed; module was not loaded.\n'
           SCRIPT
+
+      - name: Upload verified module and build evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: raspi-throttled-${{ env.KVER }}-${{ env.source_sha }}
+          path: ${{ runner.temp }}/raspi-throttled-dist/
+          if-no-files-found: error
+          retention-days: 30
