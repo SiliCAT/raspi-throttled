@@ -7,12 +7,22 @@ on:
       - '.github/workflows/build.yml'
       - 'Makefile'
       - 'raspi-throttled.c'
+      - 'install.sh'
+      - 'uninstall.sh'
+      - 'validate.sh'
+      - 'deploy.sh'
+      - 'lib/deploy-common.sh'
   push:
     branches: [main]
     paths:
       - '.github/workflows/build.yml'
       - 'Makefile'
       - 'raspi-throttled.c'
+      - 'install.sh'
+      - 'uninstall.sh'
+      - 'validate.sh'
+      - 'deploy.sh'
+      - 'lib/deploy-common.sh'
 
 permissions:
   contents: read
@@ -36,6 +46,15 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
+
+      - name: Check deployment script syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in install.sh uninstall.sh validate.sh deploy.sh lib/deploy-common.sh; do
+            bash -n "$script"
+            printf '[OK] %s\n' "$script"
+          done
 
       - name: Resolve native arm64 build container
         shell: bash
@@ -201,8 +220,12 @@ jobs:
             make --version
             dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
           } > /dist/build-info.txt
+          install -m 0755 /source/install.sh /source/uninstall.sh /source/validate.sh /source/deploy.sh /dist/
+          install -d -m 0755 /dist/lib
+          install -m 0644 /source/lib/deploy-common.sh /dist/lib/
           cd /dist
-          sha256sum raspi-throttled.ko build-info.txt elf-header.txt modinfo.txt vermagic.txt modversions.txt > SHA256SUMS
+          sha256sum raspi-throttled.ko build-info.txt elf-header.txt modinfo.txt vermagic.txt modversions.txt \
+            install.sh uninstall.sh validate.sh deploy.sh lib/deploy-common.sh > SHA256SUMS
           sha256sum -c SHA256SUMS
           printf '\nS3 static checks passed; module was not loaded.\n'
           SCRIPT
