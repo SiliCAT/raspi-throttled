@@ -1,10 +1,10 @@
 # raspi-throttled
 
-## 项目设计目标说明 v0.0.1
+## 项目设计与实现状态
 
-- 日期：2026-11-29
-- 阶段：S0 — 设计基线
-- 状态：设计归档；尚未编写、构建或实机验收模块
+- 设计基线：v0.0.1（2026-11-29）
+- 阶段：S1 — 最小 C 模块与 Kbuild
+- 状态：S1 源码和接口已审核，目标产物与实机验收待后续阶段
 - 首个目标平台：Raspberry Pi 4 / Debian 13 (trixie) / arm64
 
 ## 1. 背景与目标
@@ -46,16 +46,17 @@
 modalias: platform:raspberrypi-hwmon
 ```
 
-目标 Headers 的 Module.symvers 已确认以下 GPL 导出符号：
+目标 Headers 的 `Module.symvers` 已确认以下 GPL 导出符号：
 
 | Symbol | CRC（仅适用于本次目标 ABI） |
 |---|---|
 | rpi_firmware_property | 0x50c2ae54 |
+| rpi_firmware_property_list | 0x2cc495c5 |
 | rpi_firmware_put | 0x063e9296 |
 | rpi_firmware_find_node | 0x1378139c |
 | rpi_firmware_get | 0x380c8361 |
 
-Linux v6.12 的 firmware 驱动会在探测 GET_THROTTLED 成功后注册 raspberrypi-hwmon 平台设备；现有平台设备因此构成固件支持该查询的强证据，但不能替代本项目的实机验收。
+Linux v6.12 的固件驱动在 GET_THROTTLED 调用返回成功后注册 raspberrypi-hwmon 平台设备。该调用只检查整包状态，目标固件的 tag 应答由本模块逐次校验，并留待 S4 实机确认。
 
 ## 3. 技术路线与取舍
 
@@ -73,7 +74,7 @@ Debian 已有启用 ARM64 raspberrypi-hwmon 的相关讨论（Bug #1153758、MR 
 
 - Property interface：VideoCore Mailbox Property Interface
 - Tag：`RPI_FIRMWARE_GET_THROTTLED`（`0x00030046`）
-- API：`rpi_firmware_property()`
+- API：`rpi_firmware_property_list()`，请求只包含一个固定 tag。
 - Header：`include/soc/bcm2835/raspberrypi-firmware.h`
 - Payload：32 位无符号整数（u32），输入初始化为 0，目标为非清除式查询。
 
@@ -88,6 +89,8 @@ Debian 已有启用 ARM64 raspberrypi-hwmon 的相关讨论（Bug #1153758、MR 
 
 历史语义是 S4 的关键验证项：Raspberry Pi 固件存在 permanent 与 recent sticky 状态的区别；原版 Linux v6.12 hwmon 使用 0xffff 输入掩码轮询近期锁存状态。本项目不使用清除掩码。零输入查询是否与普通 vcgencmd get_throttled 的完整历史语义等价、重复读取是否保持锁存位，以及与原版 hwmon 并存时的影响，均需实机验证。不得在尚未验证时宣称永久保存或跨重启保留。
 
+S1 核对了 v6.12 的固件 API 和上游 hwmon 实现。`rpi_firmware_property()` 只向调用方返回载荷，固件忽略 tag 时，整包仍可能成功，零输入便可能被误读为零状态。`rpi_firmware_property_list()` 保留 tag 应答头，模块校验 tag、本次应答标志及至少 4 字节的载荷长度。零输入符合不请求清除的设计，目标固件的历史位行为仍由 S4 验证。
+
 ## 5. 模块设计约束
 
 调用路径：
@@ -96,19 +99,20 @@ Debian 已有启用 ARM64 raspberrypi-hwmon 的相关讨论（Bug #1153758、MR 
 userspace (read)
     -> read-only sysfs
     -> raspi-throttled.ko
-    -> existing Debian rpi_firmware_property()
+    -> existing Debian rpi_firmware_property_list()
     -> GET_THROTTLED
     -> VideoCore firmware
 ```
 
-- C 语言；拟采用 GPL-2.0-only，满足 GPL 导出符号约束。
-- 通过现有内核 API 获取和释放 Firmware 引用，正确处理设备缺失、初始化失败、卸载与读取并发；核对目标 Headers 中 API 签名与引用生命周期。
+- C 语言，采用 GPL-2.0-only，满足 GPL 导出符号约束。
+- 初始化持有固件平台设备引用，查找后释放设备树节点引用。设备缺失或固件驱动未就绪时加载返回 `-ENODEV`。sysfs 注册失败时回收已分配的资源并返回错误。
+- 读取期间持设备锁，防止固件驱动在查询期间解绑；每次查询各自获取并释放固件引用。固件驱动的事务锁也会串行化底层邮箱事务。卸载先移除 sysfs 属性组并等待进行中的回调，再释放设备引用。
 - 仅允许固定 GET_THROTTLED 查询，禁止任意命令、写入、清除锁存位及硬件控制。
-- 每次 sysfs 读取发起查询，不设置后台轮询、定时器、跨请求缓存或常驻用户态服务。
-- 只读 sysfs，暂定 `/sys/kernel/raspi-throttled/throttled`，权限 0444；一次成功读取输出完整八位十六进制数及换行，例如 `0x00000000`。
-- 查询失败返回明确错误，不输出伪造零值或上次成功结果。
+- 每次 sysfs `show` 发起查询。sysfs 可分段交付同一次读取的结果。模块没有后台轮询、定时器、跨请求缓存或常驻用户态服务。
+- 只读 sysfs 路径为 `/sys/kernel/raspi-throttled/throttled`，权限 `0444`。成功读取输出完整八位十六进制数及换行，例如 `0x00000000`。
+- 读取透传邮箱 API 的错误；固件驱动不可用返回 `-ENODEV`，tag 未应答返回 `-EOPNOTSUPP`，tag 不匹配或载荷过短返回 `-EIO`。
 - 不修改内核源码、设备树、固件、initramfs；不新增字符设备、不引入 Raspberry Pi OS 软件源。
-- 不占用原版 hwmon 平台设备的驱动绑定；具体绑定及生命周期实现于 S1 审核。
+- 通过 `/sys/kernel` 下的命名属性组发布接口，不注册平台驱动，也不占用原版 hwmon 设备的绑定。
 - 安装、停用或卸载不应改变原有业务配置或固件控制策略。外部模块存在内核级故障风险及 taint，不能宣称零侵入或零风险。
 - 预计 C 源码约 60–120 行，仅为复杂度估算，不作为牺牲正确性或错误处理的硬性上限。
 
@@ -147,7 +151,7 @@ uninstall.sh
 validate.sh
 ```
 
-以上均为未来交付规划，S0 不创建空壳代码或未验收的工作流。
+S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。工作流及部署工具由后续阶段交付。
 
 ## 7. 部署及验收约束
 
@@ -177,20 +181,21 @@ Dashboard 主线不等待本项目完成；首版使用已经具备的原生指�
 | 阶段 | 内容 | 当前状态 / 退出条件 |
 |---|---|---|
 | S0 | 设计目标与实机证据归档 | 本文；不包含实现及验收 |
-| S1 | 最小 C 模块与 Kbuild | 待开始；审核引用管理、接口、失败及并发语义 |
+| S1 | 最小 C 模块与 Kbuild | 已完成；已审核引用管理、接口、失败及并发语义 |
 | S2 | GitHub Actions 构建环境 | 待开始；确认 ARM64 Runner、精确 Headers 与 Snapshot 可用性 |
 | S3 | 编译及静态验收 | 待开始；获得可追溯的目标 ABI 产物 |
 | S4 | Raspi4 实机验证 | 待开始；手动加载、查询、卸载、历史语义与稳定性验证 |
 | S5 | 正式交付及版本维护 | 待开始；安装卸载及升级 SOP |
 | S6 | Observability 接入 | 待开始；独立 Collector 与 Dashboard |
 
-下次接续从 S1 开始。优先审核 Linux v6.12 固件 API 及 GET_THROTTLED 的非清除语义，然后实现最小模块；在 S2 确认精确版本的软件包可获取性。当前不启动实现、构建或部署工作。
+下次从 S2 接续，确认精确版本的软件包及依赖在同一归档中的可用性，并配置 ARM64 构建流程。S3 验收目标 ABI 产物，S4 验证目标固件的读取与历史位行为。
 
 ## 10. 接续参考
 
 - [Linux v6.12 firmware driver](https://github.com/torvalds/linux/blob/v6.12/drivers/firmware/raspberrypi.c)
 - [Linux v6.12 firmware header](https://github.com/torvalds/linux/blob/v6.12/include/soc/bcm2835/raspberrypi-firmware.h)
 - [Linux v6.12 raspberrypi-hwmon](https://github.com/torvalds/linux/blob/v6.12/drivers/hwmon/raspberrypi-hwmon.c)
+- [Raspberry Pi Mailbox Property Interface](https://github.com/raspberrypi/firmware/wiki/Mailbox-property-interface)
 - [Raspberry Pi utils](https://github.com/raspberrypi/utils)
 - [Raspberry Pi vcgencmd documentation](https://www.raspberrypi.com/documentation/computers/os.html#vcgencmd)
 - [Debian Bug #1153758](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=1153758) / [MR !2173](https://salsa.debian.org/kernel-team/linux/-/merge_requests/2173)
