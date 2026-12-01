@@ -3,8 +3,8 @@
 ## 项目设计与实现状态
 
 - 设计基线：v0.0.1（2026-11-29）
-- 阶段：S2 收尾 / S3 — 编译及静态验收
-- 状态：S2 首轮构建环境验收通过；镜像 digest 已固化，待固定环境回归及 S3 产物验收；尚未实机验证
+- 阶段：S5 — 正式交付及版本维护
+- 状态：S2、S3 及 S4 主动实机验收通过；S5 部署脚本已实现，待自动化回归及实机部署验收
 - 首个目标平台：Raspberry Pi 4 / Debian 13 (trixie) / arm64
 
 ## 1. 背景与目标
@@ -87,9 +87,9 @@ Debian 已有启用 ARM64 raspberrypi-hwmon 的相关讨论（Bug #1153758、MR 
 
 其他位按原始值保留，不自行赋予语义。历史位仅表明固件记录过某种状态，不提供发生次数、起止时间或持续时长。
 
-历史语义是 S4 的关键验证项：Raspberry Pi 固件存在 permanent 与 recent sticky 状态的区别；原版 Linux v6.12 hwmon 使用 0xffff 输入掩码轮询近期锁存状态。本项目不使用清除掩码。零输入查询是否与普通 vcgencmd get_throttled 的完整历史语义等价、重复读取是否保持锁存位，以及与原版 hwmon 并存时的影响，均需实机验证。不得在尚未验证时宣称永久保存或跨重启保留。
+历史语义属于上游固件及长期自然观测范围：Raspberry Pi 固件存在 permanent 与 recent sticky 状态的区别；原版 Linux v6.12 hwmon 使用 0xffff 输入掩码轮询近期锁存状态。本项目不使用清除掩码。零输入查询是否与普通 vcgencmd get_throttled 的完整历史语义等价、重复读取是否保持锁存位，以及与原版 hwmon 并存时的影响，均保留为待观测项，不阻塞本项目的透明数据通路验收。不得在尚未验证时宣称永久保存或跨重启保留。
 
-S1 核对了 v6.12 的固件 API 和上游 hwmon 实现。`rpi_firmware_property()` 只向调用方返回载荷，固件忽略 tag 时，整包仍可能成功，零输入便可能被误读为零状态。`rpi_firmware_property_list()` 保留 tag 应答头，模块校验 tag、本次应答标志及至少 4 字节的载荷长度。零输入符合不请求清除的设计，目标固件的历史位行为仍由 S4 验证。
+S1 核对了 v6.12 的固件 API 和上游 hwmon 实现。`rpi_firmware_property()` 只向调用方返回载荷，固件忽略 tag 时，整包仍可能成功，零输入便可能被误读为零状态。`rpi_firmware_property_list()` 保留 tag 应答头，模块校验 tag、本次应答标志及至少 4 字节的载荷长度。零输入符合不请求清除的设计，目标固件的非零历史位行为转入自然观测。
 
 ## 5. 模块设计约束
 
@@ -149,9 +149,11 @@ LICENSE
 install.sh
 uninstall.sh
 validate.sh
+deploy.sh
+lib/deploy-common.sh
 ```
 
-S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。S2/S3 工作流已实现；部署工具仍由后续阶段交付。
+S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。S2/S3 工作流及 S5 部署工具均已实现。
 
 ### 6.1 S2 实测证据（2026-12-01）
 
@@ -160,7 +162,7 @@ S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。S2/S3
 - 精确 headers、common、kbuild、image 四包均为 `6.12.107-1`，来自 Debian security 归档。
 - GCC 软件包 `14.2.0-19`，Make `4.4.1-2`；Headers 路径、kernel.release、modpost 及 Module.symvers 检查通过。
 - 第 2 节五个固件接口 CRC 和 GPL 导出属性与实际目标机证据完全一致。
-- 验证所得容器镜像已固化：`debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`。首轮使用 tag 解析此 digest；固定 digest 后的回归由 S3 工作流同时执行。
+- 验证所得容器镜像已固化：`debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`。首轮使用 tag 解析此 digest；固定 digest 后的回归已在 S3 Run #3 成功。
 - slim 容器的 man 手册缺失、内核包 postinst 的 initramfs 压缩回退 gzip 均不影响构建环境预检，不是生产交付物。
 
 ### 6.2 S3 工作流及退出条件
@@ -174,6 +176,15 @@ S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。S2/S3
 - checkout 与 upload-artifact 固定完整 commit SHA；记录实际检出的源码 commit、容器 digest、Snapshot、工具链及 dpkg 软件包清单。
 - S3 通过须以实际运行日志、静态验收输出与 Artifact 为证据；不将代码提交本身视为验收成功。
 
+### 6.3 S3 实测证据（2026-12-01）
+
+- [Run #3](https://github.com/SiliCAT/raspi-throttled/actions/runs/46630032861) 成功；固定 S2 环境回归通过，Kbuild CC、MODPOST、LD、BTF 均成功，无 C 编译、MODPOST 或链接警告。
+- ELF64 / little endian / REL / AArch64；模块名 raspi_throttled，GPL v2，无额外模块依赖。
+- 完整 vermagic 为 `6.12.107+deb13-arm64 SMP mod_unload modversions aarch64`，与官方 mbcache.ko.xz 一致。
+- 实际模块 16 个版本化引用全部匹配，六个交付文件 SHA256 校验成功。
+- [S3 Artifact](https://github.com/SiliCAT/raspi-throttled/actions/runs/46630032861/artifacts/15479032600)，源码 commit `f1b877cfbaf520d01da6d5236ec33c1d51476246`，ZIP SHA256 `126fbcbfe887e2a10273fe7d9a8f2baab0e9a26564ed635cb4a378d2ad58f515`。依据 CI 日志及 Artifact 元数据，非独立 ZIP 复算。
+- Actions Node.js 20 运行时弃用警告不涉及 C 模块，后续维护组件版本。
+
 ## 7. 部署及验收约束
 
 S4 首次测试采用手动、可撤销的方式，核对目标内核、来源、校验值和 vermagic 后再执行 `insmod`；读取 sysfs；查看 kernel journal；测试后 `rmmod raspi_throttled`。测试时不配置开机自动加载；考虑生产节点的存储业务，安排合适测试窗口，不强制制造欠压或过热。
@@ -182,12 +193,49 @@ S4 首次测试采用手动、可撤销的方式，核对目标内核、来源�
 
 - 模块加载后只出现预期的只读接口；正常读取符合格式，查询失败可辨识。
 - 验证固定 tag 与零输入；重复/并发读取、反复加载卸载及异常路径，检查内核日志、资源释放和系统稳定性。
-- 验证历史位不被本项目清除；如缺乏自然异常样本或独立对照，保留为未验证，不伪造测试通过。
+- 本项目只验收固定查询、有效应答和原始状态值发布；非零历史位、清除及软重启行为保留为自然观测，不人为制造异常，不阻塞交付。
 - 在原版 raspberrypi-hwmon 可用的环境中验证并存影响（非首期目标机必备条件）。
 - 不引入内核异常、固件控制行为、额外常驻任务；测试后可完全移除接口。
 - 无签名强制仅为当前机实测状态，不承诺其他主机可加载；遇 ABI 或签名不匹配明确失败，禁止强制加载或关闭安全机制。
 
-通过验收后才设计正式安装：目标 ABI 的 `/lib/modules/<KVER>/extra/`、depmod、可选 modules-load.d；安装/卸载脚本应幂等、范围明确，不碰其他模块。内核升级前先构建匹配产物。
+### 7.1 S4 实机证据（2026-12-01）
+
+目标 Raspi4 运行 Debian 6.12.107+deb13-arm64 / 6.12.107-1。用户实机报告：
+- S4.01：S3 交付物 SHA256 全部匹配，完整 vermagic 一致，本机 Module.symvers 的实际 16 项 CRC 全部匹配；签名未强制，lockdown none。
+- S4.02/03：insmod 成功；lsmod 报告 12288 字节；sysfs 0444，普通用户读取 0x00000000。
+- S4.04/05：10 次间隔读取、4 进程各 10 次并发读取，全部成功。
+- S4.06/07：卸载接口消失；5 轮加载、读取、卸载全部成功。
+- S4.09/10：taint 13313 -> 13313；测试窗口 kernel journal 无新增记录；最终模块已卸载。
+- S4 主动验收通过。所有实测状态值为零，不能据此证明非零状态、历史锁存、重启语义、失败注入或原版 hwmon 并存行为。上游物理状态判定不属于本模块业务。
+
+### 7.2 S5 部署脚本
+
+使用可信来源的解压 Artifact，或可信源码 checkout 与既有 S3 Artifact。先核对下载来源及 SHA256，再以 root 执行脚本。SHA256 本身不证明发布者身份。
+
+```bash
+# 在包含脚本和模块的新版 Artifact 解压目录中
+sha256sum -c SHA256SUMS
+sudo bash deploy.sh
+bash validate.sh
+
+# 或由源码 checkout 部署既有 S3 Artifact
+sudo bash deploy.sh /path/to/extracted-artifact
+
+# 幂等重新安装同一二进制
+sudo bash install.sh /path/to/extracted-artifact
+
+# 卸载当前 ABI，并取消本项目全局开机加载配置
+sudo bash uninstall.sh
+```
+
+- install.sh：校验可信包中的模块和 build-info SHA256，解析元数据但不执行，核对运行 ABI、Debian 精确 image 包版本、完整 vermagic、模块身份；若本机存在 Module.symvers 则核对全部实际版本化引用。没有 Headers 时依赖 CI 证据与正常内核装载校验，不要求安装 GCC、DKMS 或 Headers。
+- 安装路径仅 `/lib/modules/$(uname -r)/extra/raspi-throttled.ko`；执行 depmod 与正常 modprobe，查询成功后才创建 `/etc/modules-load.d/raspi-throttled.conf`。本模块配置文件带管理标记；拒绝覆盖非本项目格式的配置及不同二进制。重复安装相同文件可收敛；更换二进制须先显式卸载。不自动覆盖一个仅手动加载、无对应安装文件的模块。
+- 失败时回退本次新增文件及本次加载，卸载失败保留模块文件并报错；不强制加载或卸载。脚本用 flock 串行化自身的安装/卸载操作；不防止管理员另行执行 modprobe/rmmod。
+- uninstall.sh：仅处理当前 ABI 的指定模块和本项目全局自动加载文件，卸载失败不删除持久文件；不扫描或删除其它内核版本目录。精确路径为项目保留，禁止与其它手工安装混用。
+- validate.sh：只读检查索引解析、模块身份、运行 ABI、持久加载配置及 sysfs 格式；不把非零位图判为失败。deploy.sh 是 install + validate 的部署入口，不额外引入服务。
+- 不修改 initramfs、内核包、固件、其他模块或系统服务；不自动联网、不自动下载、不自动安装依赖。
+- 内核升级：先准备并验收匹配新 ABI 的产物；本版脚本仅安装正在运行的 ABI，不支持预装未来内核。维护重启后重新部署匹配产物；全局 modules-load.d 在新 ABI 未部署时可能记录加载失败，计划升级前可先卸载当前模块，取消该配置。旧 ABI 文件保留时需另行明确清理。
+- CI 将四个入口及公共 helper 打包进 ABI Artifact，并进行 Bash 语法检查及 SHA256 验证；CI 不运行实际安装/卸载。S5 尚需实机重复部署、validate、重复卸载、重新部署及最终状态检查；开机自动加载须在后续计划维护重启验证。正式 Release 尚未创建。
 
 ## 8. 与 Observability 的边界
 
@@ -203,13 +251,13 @@ Dashboard 主线不等待本项目完成；首版使用已经具备的原生指�
 |---|---|---|
 | S0 | 设计目标与实机证据归档 | 本文；不包含实现及验收 |
 | S1 | 最小 C 模块与 Kbuild | 已完成；已审核引用管理、接口、失败及并发语义 |
-| S2 | GitHub Actions 构建环境 | 首轮通过；固定 digest 已提交，待回归确认 |
-| S3 | 编译及静态验收 | 工作流已实现；待实际编译、静态检查及 Artifact 验收 |
-| S4 | Raspi4 实机验证 | 待开始；手动加载、查询、卸载、历史语义与稳定性验证 |
-| S5 | 正式交付及版本维护 | 待开始；安装卸载及升级 SOP |
+| S2 | GitHub Actions 构建环境 | 已完成；固定 digest 回归通过 |
+| S3 | 编译及静态验收 | 已完成；Run #3、16 项 CRC、Artifact 通过 |
+| S4 | Raspi4 实机验证 | 主动验收已完成；历史语义转入自然观测 |
+| S5 | 正式交付及版本维护 | 部署脚本已实现；待 CI、实机部署验收及正式发布 |
 | S6 | Observability 接入 | 待开始；独立 Collector 与 Dashboard |
 
-当前接续点为固定 S2 环境回归及 S3 首轮自动化验收；成功后归档产物与证据，再进入 S4 验证目标固件的读取与历史位行为。
+当前接续点为 S5 部署脚本 CI 回归及 Raspi4 安装、重复安装、卸载、重复卸载和最终部署验收。通过后正式发布；S6 独立接入指标采集。
 
 ## 10. 接续参考
 
