@@ -1,0 +1,134 @@
+name: ARM64 kernel module build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/build.yml'
+      - 'Makefile'
+      - 'raspi-throttled.c'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build.yml'
+      - 'Makefile'
+      - 'raspi-throttled.c'
+
+permissions:
+  contents: read
+
+env:
+  KVER: 6.12.107+deb13-arm64
+  KPKGVER: 6.12.107-1
+  KABI: 6.12.107+deb13
+  SNAPSHOT: 20260901T000000Z
+  # Bootstrap tag: record the immutable digest; pin after the first successful S2 run.
+  BUILD_IMAGE: debian:trixie-slim
+
+jobs:
+  environment:
+    name: S2 / exact Debian arm64 build environment
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - name: Resolve native arm64 build container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          docker pull --platform linux/arm64 "$BUILD_IMAGE"
+          image="$(docker image inspect --format '{{index .RepoDigests 0}}' "$BUILD_IMAGE")"
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = arm64
+          printf 'BUILD_DIGEST=%s\n' "$image" >> "$GITHUB_ENV"
+          printf 'Build image: %s\n' "$image"
+
+      - name: Install and verify exact ABI from signed Debian Snapshot indexes
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -i --platform linux/arm64 \
+            -e KVER -e KPKGVER -e KABI -e SNAPSHOT -e BUILD_DIGEST \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -v /etc/ssl/certs/ca-certificates.crt:/host-ca.crt:ro \
+            "$BUILD_DIGEST" bash -seuo pipefail <<'SCRIPT'
+          test "$(dpkg --print-architecture)" = arm64
+          test "$(uname -m)" = aarch64
+          . /etc/os-release
+          test "$VERSION_CODENAME" = trixie
+
+          # Replace all live sources. Keep normal Debian signature verification.
+          rm -f /etc/apt/sources.list
+          rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources
+          rm -rf /var/lib/apt/lists/*
+          cat > /etc/apt/sources.list.d/snapshot.sources <<EOF
+          Types: deb
+          URIs: https://snapshot.debian.org/archive/debian/$SNAPSHOT/
+          Suites: trixie
+          Components: main
+          Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+          Check-Valid-Until: no
+
+          Types: deb
+          URIs: https://snapshot.debian.org/archive/debian-security/$SNAPSHOT/
+          Suites: trixie-security
+          Components: main
+          Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+          Check-Valid-Until: no
+          EOF
+          cat > /etc/apt/apt.conf.d/99-snapshot-ci <<'EOF'
+          Acquire::https::CaInfo "/host-ca.crt";
+          Acquire::Retries "3";
+          APT::Update::Error-Mode "any";
+          EOF
+
+          apt-get update
+          packages=(
+            "linux-headers-$KVER"
+            "linux-headers-$KABI-common"
+            "linux-kbuild-$KABI"
+            "linux-image-$KVER"
+          )
+          exact=()
+          for pkg in "${packages[@]}"; do
+            apt-cache policy "$pkg"
+            exact+=("$pkg=$KPKGVER")
+          done
+          apt-get -s install --no-install-recommends \
+            "${exact[@]}" gcc-14 make binutils kmod file
+          apt-get install -y --no-install-recommends \
+            "${exact[@]}" gcc-14 make binutils kmod file
+
+          for pkg in "${packages[@]}"; do
+            test "$(dpkg-query -W -f='${Version}' "$pkg")" = "$KPKGVER"
+          done
+          headers="/usr/src/linux-headers-$KVER"
+          test -d "$headers"
+          test "$(readlink -f "/lib/modules/$KVER/build")" = "$(readlink -f "$headers")"
+          test "$(cat "$headers/include/config/kernel.release")" = "$KVER"
+          test -s "$headers/Module.symvers"
+          test -x "$headers/scripts/mod/modpost"
+          test "$(gcc-14 -dumpmachine)" = aarch64-linux-gnu
+          test "$(gcc-14 -dumpversion | cut -d. -f1)" = 14
+
+          # Exact ABI evidence from Raspi4, not universal CRCs.
+          while read -r crc symbol; do
+            awk -v crc="$crc" -v sym="$symbol" '
+              $2 == sym { print; if ($1 == crc && $4 == "EXPORT_SYMBOL_GPL") ok=1 }
+              END { exit !ok }
+            ' "$headers/Module.symvers"
+          done <<'CRC'
+          0x50c2ae54 rpi_firmware_property
+          0x2cc495c5 rpi_firmware_property_list
+          0x063e9296 rpi_firmware_put
+          0x1378139c rpi_firmware_find_node
+          0x380c8361 rpi_firmware_get
+          CRC
+
+          printf '\n=== Build environment evidence ===\n'
+          printf 'image=%s\nsnapshot=%s\nkernel=%s\npackage_version=%s\n' \
+            "$BUILD_DIGEST" "$SNAPSHOT" "$KVER" "$KPKGVER"
+          gcc-14 --version
+          make --version
+          dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
+          printf '\nS2 environment checks passed; no module compiled or loaded.\n'
+          SCRIPT
