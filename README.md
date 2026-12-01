@@ -3,8 +3,8 @@
 ## 项目设计与实现状态
 
 - 设计基线：v0.0.1（2026-11-29）
-- 阶段：S5 — 正式交付及版本维护
-- 状态：S2、S3 及 S4 主动实机验收通过；S5 部署脚本已实现，待自动化回归及实机部署验收
+- 阶段：S5 收尾 / S6 — Observability 接入
+- 状态：S2–S5 主动验收通过；正式 Release 待发布；开机自动加载与固件非零历史位留待自然观测
 - 首个目标平台：Raspberry Pi 4 / Debian 13 (trixie) / arm64
 
 ## 1. 背景与目标
@@ -235,7 +235,20 @@ sudo bash uninstall.sh
 - validate.sh：只读检查索引解析、模块身份、运行 ABI、持久加载配置及 sysfs 格式；不把非零位图判为失败。deploy.sh 是 install + validate 的部署入口，不额外引入服务。
 - 不修改 initramfs、内核包、固件、其他模块或系统服务；不自动联网、不自动下载、不自动安装依赖。
 - 内核升级：先准备并验收匹配新 ABI 的产物；本版脚本仅安装正在运行的 ABI，不支持预装未来内核。维护重启后重新部署匹配产物；全局 modules-load.d 在新 ABI 未部署时可能记录加载失败，计划升级前可先卸载当前模块，取消该配置。旧 ABI 文件保留时需另行明确清理。
-- CI 将四个入口及公共 helper 打包进 ABI Artifact，并进行 Bash 语法检查及 SHA256 验证；CI 不运行实际安装/卸载。S5 尚需实机重复部署、validate、重复卸载、重新部署及最终状态检查；开机自动加载须在后续计划维护重启验证。正式 Release 尚未创建。
+- CI 将四个入口及公共 helper 打包进 ABI Artifact，并进行 Bash 语法检查及 SHA256 验证；CI 不运行实际安装/卸载。S5 主动实机部署验收已通过，见下节；开机自动加载须在后续计划维护重启验证。正式 Release 尚未创建。
+
+### 7.3 S5 实机部署证据（2026-12-01）
+
+- [Run #6](https://github.com/SiliCAT/raspi-throttled/actions/runs/46634350830) 全部通过，含五个 Bash 文件语法检查、精确 ABI 编译、静态验收及部署包上传。
+- 实机使用 [Run #6 Artifact](https://github.com/SiliCAT/raspi-throttled/actions/runs/46634350830/artifacts/15480852504)，源码 commit `fd39dacd0b1784e690a2ad9e754bbffc417abf51`，ZIP SHA256 `af373bf36f6c29226dcba2695eea2c6aa5f2d10f02aa266ad2b605786ffcabbe`（GitHub 元数据，非独立复算）。
+- S5.01/02：安装所需模块与 build-info SHA256 通过；本机实际引用 CRC 16/16 匹配；首次 deploy 成功。
+- S5.03：重复 install、validate 成功。
+- S5.04/05：卸载及重复卸载成功；确认 /sys/module/raspi_throttled、/sys/kernel/raspi-throttled、当前 ABI extra/raspi-throttled.ko 和 /etc/modules-load.d/raspi-throttled.conf 均已清理。
+- S5.06/07：重新部署成功，模块索引指向当前 ABI 的 extra/raspi-throttled.ko，开机加载配置内容正确，lsmod 报告 12288 字节。
+- S5.08：测试窗口 kernel journal 无新增记录；最终 validate 成功，固件值 0x00000000，保留正式安装和运行状态。
+- [Run #7](https://github.com/SiliCAT/raspi-throttled/actions/runs/46634505251) 回归通过；与实机验收源码相比仅 README 有变化。
+- 结论：S5 主动部署验收通过。异常中断、失败回退分支未实测；开机自动加载仅验证配置，尚未进行实际维护重启。正式发布时应优先使用上述实机验收包或明确区分新构建产物与实测二进制。
+
 
 ## 8. 与 Observability 的边界
 
@@ -254,10 +267,10 @@ Dashboard 主线不等待本项目完成；首版使用已经具备的原生指�
 | S2 | GitHub Actions 构建环境 | 已完成；固定 digest 回归通过 |
 | S3 | 编译及静态验收 | 已完成；Run #3、16 项 CRC、Artifact 通过 |
 | S4 | Raspi4 实机验证 | 主动验收已完成；历史语义转入自然观测 |
-| S5 | 正式交付及版本维护 | 部署脚本已实现；待 CI、实机部署验收及正式发布 |
-| S6 | Observability 接入 | 待开始；独立 Collector 与 Dashboard |
+| S5 | 正式交付及版本维护 | 主动部署验收已通过；待正式 Release，重启验证非阻塞 |
+| S6 | Observability 接入 | 下一接续点；独立 Collector 与 Dashboard |
 
-当前接续点为 S5 部署脚本 CI 回归及 Raspi4 安装、重复安装、卸载、重复卸载和最终部署验收。通过后正式发布；S6 独立接入指标采集。
+S5 主动验收已完成；合并主线后待正式 Release。S6 独立接入指标采集，不修改已验收的内核模块。
 
 ## 10. 接续参考
 
