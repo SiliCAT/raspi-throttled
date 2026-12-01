@@ -3,8 +3,8 @@
 ## 项目设计与实现状态
 
 - 设计基线：v0.0.1（2026-11-29）
-- 阶段：S1 — 最小 C 模块与 Kbuild
-- 状态：S1 源码和接口已审核，目标产物与实机验收待后续阶段
+- 阶段：S2 收尾 / S3 — 编译及静态验收
+- 状态：S2 首轮构建环境验收通过；镜像 digest 已固化，待固定环境回归及 S3 产物验收；尚未实机验证
 - 首个目标平台：Raspberry Pi 4 / Debian 13 (trixie) / arm64
 
 ## 1. 背景与目标
@@ -131,9 +131,9 @@ KPKGVER=6.12.107-1
 构建原则：
 
 - 严格使用目标内核精确版本的官方 Headers、配套 common headers、kbuild 与 Module.symvers；不使用 Runner 正在运行的 Ubuntu 内核 Headers，不以任意 6.12 源码替代。
-- 使用固定 Debian Snapshot（snapshot.debian.org）时间点或经验证的等价软件包归档；具体快照时间及包依赖待 S2 验证。记录来源和版本；不得自动回退到最新内核。构建容器及 Actions 依赖应固定可追溯版本，尽可能固定 digest/commit。
+- 使用固定 Debian Snapshot（snapshot.debian.org）时间点或经验证的等价软件包归档；已通过 S2 首轮验证，固定时间点为 `20260901T000000Z`。记录来源和版本；不得自动回退到最新内核。构建容器及 Actions 依赖应固定可追溯版本，尽可能固定 digest/commit。
 - 标准外部模块 Kbuild：`make -C /usr/src/linux-headers-$KVER M="$PWD" ARCH=arm64 CC=gcc-14 modules`。
-- 构建后校验 ELF 架构、完整 vermagic、实际引用符号版本及模块元信息；本次四个 CRC 为目标机交叉核对证据，不硬编码为其他 ABI 的通用值。
+- 构建后校验 ELF 架构、完整 vermagic、实际引用符号版本及模块元信息；本次五个固件接口 CRC 为目标机交叉核对证据，不硬编码为其他 ABI 的通用值。
 - 交付独立 `raspi-throttled.ko`、SHA256SUMS、构建信息（源码 commit、目标 ABI、软件包及工具链版本）。
 - 后续可用 matrix 支持多个显式目标 ABI；每个 ABI 独立构建、校验、命名及交付。SHA256 只能验证完整性，不能独立证明来源可信。
 - CI 仅验证构建与静态信息；不能在普通 ARM64 云 Runner 上证明 Raspberry Pi 固件查询或模块加载可用。
@@ -151,7 +151,28 @@ uninstall.sh
 validate.sh
 ```
 
-S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。工作流及部署工具由后续阶段交付。
+S1 已提供 `raspi-throttled.c`、外部模块 `Makefile` 和 `LICENSE`。S2/S3 工作流已实现；部署工具仍由后续阶段交付。
+
+### 6.1 S2 实测证据（2026-12-01）
+
+- [Actions Run #1](https://github.com/SiliCAT/raspi-throttled/actions/runs/46628906604) 成功，运行环境为 `ubuntu-24.04-arm`。
+- 主归档及 security 归档均固定于 `20260901T000000Z`；签名验证和依赖安装通过，无滚动源回退。
+- 精确 headers、common、kbuild、image 四包均为 `6.12.107-1`，来自 Debian security 归档。
+- GCC 软件包 `14.2.0-19`，Make `4.4.1-2`；Headers 路径、kernel.release、modpost 及 Module.symvers 检查通过。
+- 第 2 节五个固件接口 CRC 和 GPL 导出属性与实际目标机证据完全一致。
+- 验证所得容器镜像已固化：`debian@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`。首轮使用 tag 解析此 digest；固定 digest 后的回归由 S3 工作流同时执行。
+- slim 容器的 man 手册缺失、内核包 postinst 的 initramfs 压缩回退 gzip 均不影响构建环境预检，不是生产交付物。
+
+### 6.2 S3 工作流及退出条件
+
+同一固定容器内执行 S2 回归、Kbuild 编译和静态验收，避免重复安装环境。仅复制已检出的 C 源和 Makefile 到独立临时目录；不修改生产机，不调用 insmod。
+
+- ELF64、little endian、AArch64、REL；模块名、GPL 许可证及 description 符合设计。
+- 完整 vermagic 与同一精确 Debian 内核镜像中的官方模块逐字比较。
+- 使用 modprobe 的静态版本信息读取功能检查实际 .ko 中全部版本化引用 CRC，与目标 Module.symvers 逐项匹配，并要求 module_layout 及 C 源实际使用的四个固件接口均存在。
+- 校验通过后上传 ABI 和实际源码 commit 命名的 Actions Artifact，内含 raspi-throttled.ko、SHA256SUMS、build-info.txt、elf-header.txt、modinfo.txt、vermagic.txt、modversions.txt。保留 30 天，不自动发布 Release。
+- checkout 与 upload-artifact 固定完整 commit SHA；记录实际检出的源码 commit、容器 digest、Snapshot、工具链及 dpkg 软件包清单。
+- S3 通过须以实际运行日志、静态验收输出与 Artifact 为证据；不将代码提交本身视为验收成功。
 
 ## 7. 部署及验收约束
 
@@ -182,13 +203,13 @@ Dashboard 主线不等待本项目完成；首版使用已经具备的原生指�
 |---|---|---|
 | S0 | 设计目标与实机证据归档 | 本文；不包含实现及验收 |
 | S1 | 最小 C 模块与 Kbuild | 已完成；已审核引用管理、接口、失败及并发语义 |
-| S2 | GitHub Actions 构建环境 | 待开始；确认 ARM64 Runner、精确 Headers 与 Snapshot 可用性 |
-| S3 | 编译及静态验收 | 待开始；获得可追溯的目标 ABI 产物 |
+| S2 | GitHub Actions 构建环境 | 首轮通过；固定 digest 已提交，待回归确认 |
+| S3 | 编译及静态验收 | 工作流已实现；待实际编译、静态检查及 Artifact 验收 |
 | S4 | Raspi4 实机验证 | 待开始；手动加载、查询、卸载、历史语义与稳定性验证 |
 | S5 | 正式交付及版本维护 | 待开始；安装卸载及升级 SOP |
 | S6 | Observability 接入 | 待开始；独立 Collector 与 Dashboard |
 
-下次从 S2 接续，确认精确版本的软件包及依赖在同一归档中的可用性，并配置 ARM64 构建流程。S3 验收目标 ABI 产物，S4 验证目标固件的读取与历史位行为。
+当前接续点为固定 S2 环境回归及 S3 首轮自动化验收；成功后归档产物与证据，再进入 S4 验证目标固件的读取与历史位行为。
 
 ## 10. 接续参考
 
