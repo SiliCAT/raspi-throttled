@@ -23,6 +23,10 @@ run() {
             exit 1
         fi
         grep -Fq "$3" "$tmp/out" || { cat "$tmp/out"; exit 1; }
+        # The main thread may _Exit before the worker prints perror.
+        if [ "$#" -eq 4 ]; then
+            grep -Fxq "$4" "$tmp/out" || { cat "$tmp/out"; exit 1; }
+        fi
     fi
     echo "[PASS] lifecycle $1 RC=$rc"
 }
@@ -38,8 +42,8 @@ run queue 1 'VCHIQ QUEUE_MESSAGE:'
 run dequeue 1 'VCHIQ DEQUEUE_MESSAGE:'
 run timeout 1 'VCHIQ DEQUEUE_MESSAGE: Connection timed out'
 run parse 1 'FAIL: invalid GCMD throttled response'
-run await 1 'VCHIQ AWAIT_COMPLETION:'
-run ack 1 'VCHIQ CLOSE_DELIVERED:'
+run await 1 'FAIL: CLOSE_SERVICE:' '[MOCK] injected AWAIT_COMPLETION EIO'
+run ack 1 'FAIL: CLOSE_SERVICE:' '[MOCK] injected CLOSE_DELIVERED EIO'
 run close_service 1 'FAIL: CLOSE_SERVICE:'
 run shutdown 1 'FAIL: SHUTDOWN:'
 run thread_join 1 'FAIL: pthread_join:'

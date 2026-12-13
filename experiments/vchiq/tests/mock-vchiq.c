@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -133,6 +134,9 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
         if (shutdown_done)
             break;
         if (closing && is("await")) {
+            /* Record the injected fault before waking the fatal-exit thread. */
+            fputs("[MOCK] injected AWAIT_COMPLETION EIO\n", stderr);
+            fflush(stderr);
             worker_error=1;
             failure=EIO;
             pthread_cond_broadcast(&cv);
@@ -169,6 +173,10 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
         break;
     case VQ_CLOSE_DELIVERED:
         if (va_arg(ap,unsigned long)!=HANDLE || !delivered || is("ack")) {
+            if (is("ack") && delivered) {
+                fputs("[MOCK] injected CLOSE_DELIVERED EIO\n", stderr);
+                fflush(stderr);
+            }
             failure=EIO;
             worker_error=1;
         } else {
