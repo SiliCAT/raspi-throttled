@@ -29,6 +29,9 @@ struct vq_get_config {
     struct vq_config *pconfig;
 };
 
+#define VQ_CONNECT _IO(VQ_MAGIC, 0)
+#define VQ_SHUTDOWN _IO(VQ_MAGIC, 1)
+#define VQ_LIB_VERSION _IO(VQ_MAGIC, 16)
 #define VQ_GET_CONFIG _IOWR(VQ_MAGIC, 10, struct vq_get_config)
 
 _Static_assert(sizeof(void *) == 8, "LP64 pointer size");
@@ -37,6 +40,9 @@ _Static_assert(offsetof(struct vq_config, version) == 16, "version offset");
 _Static_assert(offsetof(struct vq_config, version_min) == 18, "min offset");
 _Static_assert(sizeof(struct vq_get_config) == 16, "get_config size");
 _Static_assert(offsetof(struct vq_get_config, pconfig) == 8, "pointer offset");
+_Static_assert(VQ_CONNECT == 0xc400UL, "CONNECT ioctl");
+_Static_assert(VQ_SHUTDOWN == 0xc401UL, "SHUTDOWN ioctl");
+_Static_assert(VQ_LIB_VERSION == 0xc410UL, "LIB_VERSION ioctl");
 _Static_assert(VQ_GET_CONFIG == 0xc010c40aUL, "GET_CONFIG ioctl");
 
 #endif

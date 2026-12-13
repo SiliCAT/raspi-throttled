@@ -30,9 +30,9 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 |---|---|---|
 | D01 | Kernel interface and target preflight | source + host evidence complete |
 | D02 | Legacy GCMD source and native ioctl probe | source + host evidence complete |
-| D03.A01 | Freeze GET_CONFIG ABI subset | implementation; CI pending |
-| D03.A02 | C offline report and host GET_CONFIG | implementation; host pending |
-| D03.A03 | CONNECT | pending |
+| D03.A01 | Freeze GET_CONFIG ABI subset | accepted, Run #2 and host |
+| D03.A02 | C offline report and host GET_CONFIG | accepted, Run #2 and host |
+| D03.A03 | CONNECT | implementation; CI and host pending |
 | D03.A04 | GCMD service lifecycle | pending |
 | D03.A05 | Completion event / CLOSE_DELIVERED | pending |
 | D03.A06-A09 | Query, parse, timeout, build and host regression | pending |
@@ -41,7 +41,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
 
-Only GET_CONFIG ABI is frozen here; other declarations must be audited when introduced. No version advertisement yet: LIB_VERSION/CONNECT belong to subsequent lifecycle stages. Do not claim complete client from this scaffold.
+GET_CONFIG ABI is accepted. A03 adds only LIB_VERSION, CONNECT and SHUTDOWN (native _IO requests 0xc410, 0xc400, 0xc401). Other declarations must be audited when introduced. No service or GCMD command yet. Do not claim complete client from this scaffold.
 
 ## Build and test
 
@@ -63,3 +63,25 @@ Then run only with explicit administrator authorization:
     ls -l /dev/vchiq
 
 Expected config matches the D02 baseline on the same driver. --probe opens and closes a temporary kernel instance; it does not issue CONNECT, LIB_VERSION, GCMD or firmware requests. A timeout is an external guard, not a guarantee of interrupting all kernel waits. No chmod, udev edits, module unload or persistent install. Any failure or new kernel anomaly blocks progression.
+
+## D03.A01-A02 acceptance (2026-12-13)
+
+- Run #1 failed before compilation: fixed September snapshot libc6-dev deb13u3 vs base libc6 deb13u5.
+- Run #2 https://github.com/SiliCAT/raspi-throttled/actions/runs/49130690865, commit ed9926a15239d0b6b3ed96cb309a457e8db41c25: December 12 snapshot, libc6/libc6-dev deb13u6, GCC 14.2.0-19, strict compile and offline ABI/CLI checks passed, ELF64 AArch64 static (no INTERP/NEEDED).
+- Artifact 16682294385, ZIP SHA256 3f270288ba205ef1beb8f7b84c298182ebe4cd29e4c3e6dedd65471b10b46319 independently recomputed; all seven manifest entries match.
+- Host binary 709528 bytes, SHA256 cb79ca295b56c0e81482c5b1ab408fb379bccb259bb783b10e986da5c7065c85 matches independently extracted CI binary.
+- Host --abi RC=0; --probe RC=0, exact D02 configuration (4088/4088/4/4096/8/3); kernel journal no entries in five-minute window, vchiq module references and root:root 0600 unchanged. Acceptance limited to observed test window.
+
+## D03.A03 CONNECT lifecycle
+
+Review Linux v6.12 vchiq_dev.c cases LIB_VERSION, CONNECT, SHUTDOWN and vchiq_core.c vchiq_connect_internal. CONNECT may change shared transport state if not already connected; existing kernel clients may already have established it. SHUTDOWN applies to this file instance, not global driver unload. No services registered, so no completion thread or CLOSE_DELIVERED handshake needed in A03. Version 8 advertises modern close semantics for later phases, which must implement the handshake before registering services.
+
+After downloading the new trusted artifact, verify its checksums and rerun --abi and --probe first. Then:
+
+    sudo /usr/bin/timeout --kill-after=2s 10s ./gcmd-reference --connect
+    echo "RC=$?"
+    sudo journalctl -k -b --since '5 minutes ago' --no-pager
+    /usr/sbin/lsmod | grep '^vchiq'
+    ls -l /dev/vchiq
+
+Expect LIB_VERSION, CONNECT, SHUTDOWN and close success, RC=0. No new kernel errors or permission/module reference changes. External timeout cannot guarantee termination of an uninterruptible kernel wait. Stop on any failure; do not retry automatically or unload/rebind the shared driver. No GCMD service creation or firmware command in this phase. CI never opens the device.
