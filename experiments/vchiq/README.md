@@ -37,8 +37,8 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A05 | Completion/event regression and safe negative tests | accepted, five host rounds |
 | D03.A06 | Fixed query / raw response evidence | accepted, CI and host |
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
-| D03.A08 | Receive deadline and offline error-path tests | core accepted; basic host regression folded into A09 |
-| D03.A09 | Full reference regression and remaining lifecycle error paths | tests added; CI and host pending |
+| D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
+| D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
@@ -194,3 +194,13 @@ Use the exact accepted A08 artifact for host regression (no new binary required)
     bash tests/a09-host-regression.sh ./gcmd-reference
 
 Run as ordinary administrator; script checks frozen SHA256, uses sudo -n only for actual commands, validates safe negative paths, runs basic CLI/ABI/probe/connect/service and three sequential --query calls spaced one second apart, verifies lifecycle markers and normalized output, records optional GNU time statistics (or bash time if unavailable), then checks probe, module/device metadata and journal. Timing includes sudo/timeout wrappers; RSS, if present, is wrapper-level max RSS, not isolated program memory. No new packages required. Stop on first failure; no automatic retry, no production fault injection, no stress or concurrent queries. Three queries approved for finite regression only; nonzero history behavior and destructive-read semantics still unverified. Journal requires human review. A09 acceptance freezes the reference before D03.B.
+
+## D03.A09 acceptance and A-series reference freeze (2026-12-13)
+
+- Initial CI 49151820638 (791ab2a) compiled all binaries, then failed after 12 lifecycle cases: simulated AWAIT_COMPLETION EIO woke CLOSE_SERVICE and the main thread could _Exit before the worker logged its perror. Test-only fix 206b03b records the injected AWAIT_COMPLETION/CLOSE_DELIVERED fault before waking the main thread and requires the fault marker, fatal CLOSE_SERVICE diagnostic, RC=1 and no normalized value. No production source change or removed cases.
+- Final CI https://github.com/SiliCAT/raspi-throttled/actions/runs/49152974340 at 206b03b749010abf05071cb1448618ee69a27cd3: 18 lifecycle/output + 10 receive + 26 parser = 54/54 PASS; ABI/CLI, static ELF and manifest checks passed.
+- Artifact 16692900801, ZIP 366465 bytes; independently recomputed SHA256 ed4028d3fa829289d822017cd650e7efbe993d0f1593c0c778a16c4b57a32cf8 and all seven manifest entries match.
+- Final binary 793072 bytes, SHA256 cfb79f316f5d310b9ac5e91708d7b542be354d7809cf0ca2c40a8ea294e5f821, identical to the previously accepted A08 host binary. Frozen implementation source commit 30036c255ed8b3e1ec602445399df9e303b70159; frozen test-suite commit 206b03b749010abf05071cb1448618ee69a27cd3. Preserve this reference when exploring D03.B.
+- Host A09 script from 791ab2ae9dcc553d9071d054e132c836be7d9729: SHA256 match; ABI/help, invalid CLI RC=2, unprivileged query denied RC=1 with no normalized value, probe/connect/service RC=0. All three sequential queries RC=0, MESSAGE_AVAILABLE, QUEUE/DEQUEUE, strict parser, CLOSED/CLOSE_DELIVERED, shutdown and join passed. Handles 0x0000f001, 0x00010001, 0x00011001. Each response 18 bytes, raw 000000007468726f74746c65643d30783000, normalized 0x00000000. Post-test probe exact baseline, vchiq references unchanged (3), device root:root 0600 unchanged, journal no entries.
+- Wrapper-level wall/user/system milliseconds: 172/24/42, 169/23/44, 170/29/39; means 170.33/25.33/41.67, CPU sum mean 67 ms. Bash time fallback; no peak RSS data. Includes sudo and timeout, not isolated query process measurements.
+- A01-A09 acceptance is scoped to observed normal host runs, safe negative access/CLI paths and offline simulated failures. It does not establish actual firmware failure recovery, hard kernel deadline, leak freedom, nonzero sticky-bit semantics, or cross-kernel execution. D03.B/D04/D05/D06 remain open. No production replacement authorized.
