@@ -1,0 +1,6 @@
+architecture=aarch64
+pointer_size=8
+config_size=20
+get_config_size=16
+pconfig_offset=8
+get_config_ioctl=0xc010c40a
