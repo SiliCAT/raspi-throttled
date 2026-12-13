@@ -30,12 +30,13 @@ jobs:
           test "$(uname -m)" = aarch64
           docker pull --platform linux/arm64 "$BUILD_IMAGE"
           test "$(docker image inspect --format '{{.Architecture}}' "$BUILD_IMAGE")" = arm64
-          mkdir -p "$RUNNER_TEMP/vchiq-dist"
+          mkdir -p "$RUNNER_TEMP/vchiq-dist" "$RUNNER_TEMP/vchiq-minimal-dist"
           docker run --rm -i --platform linux/arm64 \
             -e SNAPSHOT -e BUILD_IMAGE -e "SOURCE_SHA=$(git rev-parse HEAD)" \
             -e DEBIAN_FRONTEND=noninteractive \
             -v "$GITHUB_WORKSPACE/experiments/vchiq:/source:ro" \
             -v "$RUNNER_TEMP/vchiq-dist:/dist" \
+            -v "$RUNNER_TEMP/vchiq-minimal-dist:/minimal-dist" \
             -v /etc/ssl/certs/ca-certificates.crt:/host-ca.crt:ro \
             "$BUILD_IMAGE" bash -seuo pipefail <<'SCRIPT'
           export LC_ALL=C
@@ -71,7 +72,7 @@ jobs:
           work="$(mktemp -d)"
           cp -a /source/. "$work/"
           cd "$work"
-          make CC=gcc-14 clean all check
+          make CC=gcc-14 clean all check check-minimal
           install -m 0755 gcmd-reference /dist/
           install -m 0644 abi.txt README.md /dist/
           readelf -h /dist/gcmd-reference | tee /dist/elf-header.txt
@@ -87,6 +88,22 @@ jobs:
             gcc-14 --version
             dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort
           } > /dist/build-info.txt
+          install -m 0755 gcmd-minimal /minimal-dist/
+          install -m 0644 minimal-abi.txt d03-b-design.md /minimal-dist/
+          cp /dist/build-info.txt /minimal-dist/
+          readelf -h /minimal-dist/gcmd-minimal | tee /minimal-dist/elf-header.txt
+          grep -Eq 'Class:[[:space:]]+ELF64' /minimal-dist/elf-header.txt
+          grep -Eq 'Data:.*little endian' /minimal-dist/elf-header.txt
+          grep -Eq 'Machine:[[:space:]]+AArch64' /minimal-dist/elf-header.txt
+          readelf -l /minimal-dist/gcmd-minimal > /minimal-dist/elf-program-headers.txt
+          readelf -d /minimal-dist/gcmd-minimal > /minimal-dist/elf-dynamic.txt
+          if grep -q INTERP /minimal-dist/elf-program-headers.txt; then exit 1; fi
+          if grep -q NEEDED /minimal-dist/elf-dynamic.txt; then exit 1; fi
+          (
+            cd /minimal-dist
+            sha256sum gcmd-minimal minimal-abi.txt d03-b-design.md build-info.txt elf-header.txt elf-program-headers.txt elf-dynamic.txt > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
           cd /dist
           sha256sum gcmd-reference abi.txt README.md elf-header.txt elf-program-headers.txt elf-dynamic.txt build-info.txt > SHA256SUMS
           sha256sum -c SHA256SUMS
@@ -95,5 +112,11 @@ jobs:
         with:
           name: vchiq-abi-probe-arm64-${{ github.sha }}
           path: ${{ runner.temp }}/vchiq-dist/
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: vchiq-minimal-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/vchiq-minimal-dist/
           if-no-files-found: error
           retention-days: 30

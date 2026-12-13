@@ -3,8 +3,8 @@ CC = gcc
 CFLAGS = -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -pthread
 LDFLAGS = -static
 
-.PHONY: all check clean
-all: gcmd-reference
+.PHONY: all check clean check-minimal
+all: gcmd-reference gcmd-minimal
 
 gcmd-reference: gcmd-reference.c vchiq_abi.h gcmd-response.h gcmd-receive.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ gcmd-reference.c
@@ -27,5 +27,16 @@ check: gcmd-reference test-response test-receive test-lifecycle
 	./gcmd-reference --help
 	@rc=0; ./gcmd-reference --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
+# B03: same compiler/static link policy; no explicit pthread flag.
+gcmd-minimal: gcmd-minimal.c vchiq_abi.h
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) $(LDFLAGS) -o $@ gcmd-minimal.c
+
+check-minimal: gcmd-minimal
+	./gcmd-minimal --abi > minimal-abi.txt
+	diff -u tests/expected-minimal-abi.txt minimal-abi.txt
+	./gcmd-minimal --help
+	@rc=0; ./gcmd-minimal --invalid >/dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+	@rc=0; ./gcmd-minimal --query >/dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+
 clean:
-	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle
+	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle gcmd-minimal minimal-abi.txt

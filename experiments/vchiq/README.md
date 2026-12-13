@@ -39,7 +39,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | B01 source audit / B02 design documented; B03 pending |
+| D03.B | Single-thread minimization | B03 implemented; CI and B04 host pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
@@ -208,3 +208,11 @@ Run as ordinary administrator; script checks frozen SHA256, uses sudo -n only fo
 ## D03.B01-B02 single-thread design
 
 See [d03-b-design.md](d03-b-design.md) for the source audit and proposed compatibility lifecycle. The frozen A-series implementation remains unchanged.
+
+## D03.B03 implementation (2026-12-13)
+
+Add independent gcmd-minimal.c using the unchanged A-series native ABI header. No firmware command, no pthread create/join, no CLOSE_DELIVERED, no version fallback. A-series source and 54-case suite remain unchanged. New target uses same native ARM64 static glibc build, excluding -pthread; CI runs the old check target and separate check-minimal (ABI, help, invalid and unsupported query RC=2) and publishes a separate vchiq-minimal-arm64 artifact with checksum/ELF records. No real device in CI. B06 process-level error tests are not yet implemented.
+
+B03 --probe admits the reviewed 4088-byte payload capacity and driver version >=7 with min <=6; --connect declares version 6 once on a fresh fd; --service opens GCMD (version/min=1, is_vchi=1), closes, shuts down, then drains count=1 events using 4096-byte fallback buffer. Accept optional OPENED before exactly one CLOSED, then AWAIT=0; reject message/bulk/unknown/duplicate events, invalid cookie/header, more than 8 events or missing CLOSED. Failure skips unsafe drain if close/shutdown failed, attempts fd close, returns nonzero. External timeout remains required; kernel release may block. This is service-only, not a query or complete production client.
+
+B04 host: download and verify separate minimal artifact, chmod u+x gcmd-minimal (ZIP may lose mode), run --abi/--help without sudo, --probe/--connect/--service under sudo -n /usr/bin/timeout --kill-after=2s 10s. Run only one initial --service, inspect CLOSED consumption and AWAIT=0, RC=0, kernel journal and module/device metadata before further repeats. Stop on error or timeout; no driver unload, no automatic retry. No real get_throttled until B05. A-series frozen binary remains the reference.

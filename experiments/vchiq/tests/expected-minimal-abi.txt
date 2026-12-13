@@ -1,0 +1,13 @@
+architecture=aarch64
+pointer_size=8
+client_lib_version=6
+config_size=20
+get_config_size=16
+service_params_size=32
+create_service_size=48
+completion_size=32
+await_completion_size=32
+get_config_ioctl=0xc010c40a
+create_service_ioctl=0xc030c402
+await_completion_ioctl=0xc020c407
+close_service_ioctl=0x0000c40b
