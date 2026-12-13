@@ -39,7 +39,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | pending |
+| D03.B | Single-thread minimization | B01 source audit / B02 design documented; B03 pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
@@ -204,3 +204,7 @@ Run as ordinary administrator; script checks frozen SHA256, uses sudo -n only fo
 - Host A09 script from 791ab2ae9dcc553d9071d054e132c836be7d9729: SHA256 match; ABI/help, invalid CLI RC=2, unprivileged query denied RC=1 with no normalized value, probe/connect/service RC=0. All three sequential queries RC=0, MESSAGE_AVAILABLE, QUEUE/DEQUEUE, strict parser, CLOSED/CLOSE_DELIVERED, shutdown and join passed. Handles 0x0000f001, 0x00010001, 0x00011001. Each response 18 bytes, raw 000000007468726f74746c65643d30783000, normalized 0x00000000. Post-test probe exact baseline, vchiq references unchanged (3), device root:root 0600 unchanged, journal no entries.
 - Wrapper-level wall/user/system milliseconds: 172/24/42, 169/23/44, 170/29/39; means 170.33/25.33/41.67, CPU sum mean 67 ms. Bash time fallback; no peak RSS data. Includes sudo and timeout, not isolated query process measurements.
 - A01-A09 acceptance is scoped to observed normal host runs, safe negative access/CLI paths and offline simulated failures. It does not establish actual firmware failure recovery, hard kernel deadline, leak freedom, nonzero sticky-bit semantics, or cross-kernel execution. D03.B/D04/D05/D06 remain open. No production replacement authorized.
+
+## D03.B01-B02 single-thread design
+
+See [d03-b-design.md](d03-b-design.md) for the source audit and proposed compatibility lifecycle. The frozen A-series implementation remains unchanged.
