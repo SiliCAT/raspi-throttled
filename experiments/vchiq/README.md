@@ -40,7 +40,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
 | D03.B | Single-thread minimization | B07 accepted; B08 selects B as conditional product candidate |
-| D04 | Compare with matching kernel module including sticky semantics | D04.01 read-only target preflight pending |
+| D04 | Compare with matching kernel module including sticky semantics | D04.01 accepted; D04.02 exact reference build pending CI |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
 
@@ -273,3 +273,19 @@ Choose B (frozen gcmd-minimal from c93e693) as the candidate for D04/D05/D06, no
 ## D04.01 target preflight
 
 Original kernel module remains the semantic reference (RPI_FIRMWARE_GET_THROTTLED, input value zero; no clear requested, strict tag/response checks). A/B above compares two userspace clients, not the mailbox property route. Current host runs 6.12.121+deb13-arm64; existing kernel module workflow is pinned to 6.12.107+deb13-arm64 / 6.12.107-1 / older snapshot and old target CRC evidence. Do not load the old binary or reuse old CRCs as current evidence. First obtain current installed image version, firmware version, module/sysfs presence and target Module.symvers evidence if headers already exist; do not install headers or compile on production. If matching module missing, design isolated CI build with current exact image/header/common/kbuild packages, verified snapshot, full vermagic and all symbol CRCs checked against that target; retain main and original module source. Only after independent artifact acceptance consider temporary load, no persistent deployment or collector switch. D04 compare sequential mailbox/GCMD observations in balanced order; preserve raw full 32-bit values and RC, do not clear history or deliberately induce undervoltage/overheat on production. All-zero matching cannot prove nonzero/sticky semantics; capture naturally occurring nonzero evidence or plan safe independent lab validation. D06 same binary across kernels still required.
+
+## D04.01 host acceptance and D04.02 isolated reference build (2026-12-13)
+
+Target uname 6.12.121+deb13-arm64, Debian image/header 6.12.121-1, arm64; raspi-firmware 1.20240424+ds-6; running firmware timestamp 2025-04-30T13:33:39. Original module not found and sysfs absent. Installed headers supply the following verified host evidence:
+
+| Symbol | Old 6.12.107 CRC | Current 6.12.121 CRC |
+|---|---|---|
+| rpi_firmware_property | 0x50c2ae54 | 0x50c2ae54 |
+| rpi_firmware_property_list | 0x2cc495c5 | 0x2cc495c5 |
+| rpi_firmware_put | 0x063e9296 | 0x063e9296 |
+| rpi_firmware_find_node | 0x1378139c | 0x8ed0c7e3 |
+| rpi_firmware_get | 0x380c8361 | 0x26a5b392 |
+
+All five vmlinux EXPORT_SYMBOL_GPL. Two changed CRCs are directly referenced by the original module; exact ABI rebuild needed. User-space normal queries already validated on this kernel; same-binary runtime test across distinct kernel releases still open (D06).
+
+D04.02 adds independent .github/workflows/build-d04-module.yml on test/vchiq-userspace only, derived from original verified module workflow. Keep original root source, Makefile, main and D03 workflow untouched. Pin KVER=6.12.121+deb13-arm64, KABI=6.12.121+deb13, KPKGVER=6.12.121-1, same image digest and snapshot 20261212T000000Z as D03. Exact image/header/common/kbuild package availability in that snapshot remains a CI admission gate; generic linux-libc-dev success does not establish it. Check all four exact packages, compiler, target header release, five host CRCs, native ELF REL, full image-module vermagic, and all imported modversion CRCs against target Module.symvers. Publish seven files plus manifest, no installer or deploy scripts, no module load in CI. Temporary reference only; no permanent install, no collector changes. D04.03 host module admission/load and D04.04 balanced semantic comparisons only after D04.02 artifact review. Natural nonzero evidence required for sticky semantics, no deliberate production fault generation.
