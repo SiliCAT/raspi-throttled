@@ -32,16 +32,16 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D02 | Legacy GCMD source and native ioctl probe | source + host evidence complete |
 | D03.A01 | Freeze GET_CONFIG ABI subset | accepted, Run #2 and host |
 | D03.A02 | C offline report and host GET_CONFIG | accepted, Run #2 and host |
-| D03.A03 | CONNECT | implementation; CI and host pending |
-| D03.A04 | GCMD service lifecycle | pending |
-| D03.A05 | Completion event / CLOSE_DELIVERED | pending |
+| D03.A03 | CONNECT | accepted, Run #3 and host |
+| D03.A04 | GCMD service lifecycle | implementation; CI and host pending |
+| D03.A05 | Completion/event error-path regression | pending (basic close ack moved to A04) |
 | D03.A06-A09 | Query, parse, timeout, build and host regression | pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
 
-GET_CONFIG ABI is accepted. A03 adds only LIB_VERSION, CONNECT and SHUTDOWN (native _IO requests 0xc410, 0xc400, 0xc401). Other declarations must be audited when introduced. No service or GCMD command yet. Do not claim complete client from this scaffold.
+GET_CONFIG ABI is accepted. A03 adds only LIB_VERSION, CONNECT and SHUTDOWN (native _IO requests 0xc410, 0xc400, 0xc401). Other declarations must be audited when introduced. A04 adds the service ABI and required close acknowledgement; no firmware command yet. Do not claim complete client from this scaffold.
 
 ## Build and test
 
@@ -85,3 +85,26 @@ After downloading the new trusted artifact, verify its checksums and rerun --abi
     ls -l /dev/vchiq
 
 Expect LIB_VERSION, CONNECT, SHUTDOWN and close success, RC=0. No new kernel errors or permission/module reference changes. External timeout cannot guarantee termination of an uninterruptible kernel wait. Stop on any failure; do not retry automatically or unload/rebind the shared driver. No GCMD service creation or firmware command in this phase. CI never opens the device.
+
+## D03.A03 acceptance (2026-12-13)
+
+- Run #3 https://github.com/SiliCAT/raspi-throttled/actions/runs/49132064516 success, commit af40b2b66688a6a049572527e5e37185a21b15dc.
+- Artifact 16683223930, ZIP SHA256 c1f6db0e441778993880e863f5e4647e790cc84a3298d55be761d5030e7b0379 independently verified, seven manifest entries match.
+- Host binary 709600 bytes, SHA256 c1093b8f0f978faf6fe00bf249ae598e5a6d8100c5ea257b7cccb7b87b5485c5 matches artifact.
+- Host --connect: GET_CONFIG exact baseline, LIB_VERSION, CONNECT, SHUTDOWN and close PASS; RC=0. Subsequent --abi and --probe RC=0; kernel journal no entries for 30 minutes; vchiq reference count 3 and device root:root 0600 unchanged. No assertion of all system side effects beyond observed evidence.
+
+## D03.A04 GCMD open/close only
+
+Sources: Linux v6.12 vchiq_dev.c CREATE_SERVICE, AWAIT_COMPLETION, CLOSE_SERVICE, CLOSE_DELIVERED; vchiq_core.c vchiq_open_service_internal; vchiq_arm.c service_callback/add_completion. Legacy userland vchiq_lib.c completion_thread and vchi_service_open, vc_gencmd_defs.h service version 1. Native AArch64 ABI audited and statically asserted.
+
+The original client uses a completion thread before CREATE_SERVICE. In this narrow single-service test, start the thread after successful CREATE_SERVICE (the kernel waits for ACK/NAK internally) and before CLOSE_SERVICE. No user message is queued. VCHI mode delivers event records without message headers; a 4096-byte fallback buffer is provided for the reviewed 4088-byte payload limit. The worker acknowledges exactly one CLOSED event via CLOSE_DELIVERED; OPENED is optional. Unexpected events or failure are not accepted. Main calls SHUTDOWN to wake the worker, then joins it before close. The worker does not use the firmware command API. No automatic retries, no downgrade to legacy close protocol. On fatal lifecycle failure the process exits; the kernel cleans up the instance, but cleanup may block. External timeout is not a guarantee against uninterruptible kernel waits.
+
+Run after new artifact checksum verification and --abi/--probe/--connect regression:
+
+    sudo /usr/bin/timeout --kill-after=2s 10s ./gcmd-reference --service
+    echo "RC=$?"
+    sudo journalctl -k -b --since '30 minutes ago' --no-pager
+    /usr/sbin/lsmod | grep '^vchiq'
+    ls -l /dev/vchiq
+
+Expect CREATE_SERVICE GCMD with dynamic handle, CLOSED / CLOSE_DELIVERED, CLOSE_SERVICE, SHUTDOWN, completion thread joined, fd closed, RC=0; event ordering may interleave. No data or bulk operation. Stop if failure, timeout or new kernel anomaly; do not unload the shared driver. A04 is not a complete event/error-path test (A05).

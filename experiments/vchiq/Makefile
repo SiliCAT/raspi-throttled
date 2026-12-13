@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 CC = gcc
-CFLAGS = -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
+CFLAGS = -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -pthread
 LDFLAGS = -static
 
 .PHONY: all check clean
