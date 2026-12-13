@@ -39,7 +39,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | B05 accepted; B06 independent tests added, CI/host pending |
+| D03.B | Single-thread minimization | B06 accepted; B05 binary frozen; B07 paired comparison pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
@@ -240,3 +240,15 @@ Host: verify new B artifact, keep frozen A and previous B03 binary separately if
 Freeze B05 source and binary. Add separate linker-wrapped fake device (no pthread, no real device) and 30 process-level tests. Enforce order and valid arguments, client version 6, one command, no CLOSE_DELIVERED, drain only after shutdown. Tests cover normal zero/nonzero, optional notifications, service-only, injected open/config/version/connect/create/send/receive/timeout/parse/close/shutdown/await/fd-close failures and malformed, missing, duplicate or out-of-order completions. Verify exit status, final value on success, absence of value on failure; query errors must still drain and close in the mock. Real kernel failure or resource release cannot be proven by this model. A's 54 cases and shared helpers unchanged; check-minimal adds B tests. Test executable excluded from artifact. No hardware fault injection.
 
 Use frozen B05 binary with tests/b06-host-regression.sh. The script repeats safe negative CLI/access and three sequential queries, checks all lifecycle markers and exactly one value, verifies post-test state. It records wrapper-level timing (GNU time if available, otherwise Bash time), not isolated process RSS/CPU. No retry; stop on anomaly. B07 can use these preliminary measurements but a fair timed A/B comparison needs same-session measurements. No new production source or dependency.
+
+## D03.B06 acceptance and B-series freeze (2026-12-13)
+
+- CI 49160020783 at 66a024cf5b68ba86d5cd052c261d86836c78d7d8: 26 parser + 10 receive + 18 A lifecycle + 30 B lifecycle = 84/84 PASS. Both artifacts independently checked: B 16695721297 ZIP SHA256 936311973e36666b2772b621c124f2b1a631cc423f0223ed9453b450e7d1ba90; A 16694899780 ZIP SHA256 c69ceebd9c928273274693fee2bd804645908d2d4deedb3d30ef469f0bc2fab2; all 14 manifest entries match.
+- Frozen B implementation c93e693006b92770fbd3424110dba01e65667428; test-suite commit 66a024cf5b68ba86d5cd052c261d86836c78d7d8. B binary 710704 bytes SHA256 cc8a4e65a0ad0676b7e49042b90f01a7c3a15f4173c5664ac4300437bd009eec. A binary 793072 bytes SHA256 cfb79f316f5d310b9ac5e91708d7b542be354d7809cf0ca2c40a8ea294e5f821 unchanged.
+- Host B06 SHA/ABI/help, invalid CLI RC=2, denied unprivileged query RC=1/no value, probe/connect/service RC=0. Three complete queries RC=0, handles 0x00016001, 0x00017001, 0x00018001; each raw 000000007468726f74746c65643d30783000, normalized zero, two events (message=1, closed=1), AWAIT=0 and fd-close. Post-test probe, module ref count 3, root:root 0600 device unchanged, no journal entries.
+- Wrapper wall/user/sys milliseconds: 173/18/50, 172/25/41, 168/20/44; averages 171/21/45, total CPU 66 ms. A09 earlier averages 170.33 wall/67 CPU. Distinct sessions, no isolated program metrics or peak RSS. B 82368 bytes smaller (10.39%). Freeze both executable sources and tests.
+- Scope: observed normal firmware zero values, safe negative access/CLI, offline simulated failures. Not proof of leak freedom, hard kernel deadline, firmware nonzero/sticky semantics or cross-kernel ABI compatibility.
+
+## D03.B07 paired A/B measurements
+
+Use the exact frozen executables with tests/b07-ab-comparison.sh ./gcmd-reference ./gcmd-minimal. No new packages or recompilation. Four pairs AB, BA, BA, AB, total eight sequential queries spaced one second apart. All samples validate lifecycle and normalized value; stop on first failure, no retry/concurrency/stress. Record raw values rather than force equality; sequential differences may reflect real state changes. Bash time always measures sudo/timeout wrapper. If /usr/bin/time already exists, insert it inside sudo/timeout to measure the target command's wall/CPU/max RSS (GNU time resolution and exec overhead apply). Otherwise report program metrics unavailable; do not install anything. Record pre/post load and module/device metadata, post-test probes and journal. Small sample intended for gross practical comparison, not a statistically powered claim. A/B same-function measurements precede B08 selection; D04/D06 remain open.
