@@ -15,7 +15,11 @@ test-response: tests/test-response.c gcmd-response.h
 test-receive: tests/test-receive.c gcmd-receive.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/test-receive.c
 
-check: gcmd-reference test-response test-receive
+test-lifecycle: gcmd-reference.c vchiq_abi.h gcmd-response.h gcmd-receive.h tests/mock-vchiq.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl,--wrap=close,--wrap=pthread_create,--wrap=pthread_join -o $@ gcmd-reference.c tests/mock-vchiq.c
+
+check: gcmd-reference test-response test-receive test-lifecycle
+	sh tests/test-lifecycle.sh
 	./test-receive
 	./test-response
 	./gcmd-reference --abi > abi.txt
@@ -24,4 +28,4 @@ check: gcmd-reference test-response test-receive
 	@rc=0; ./gcmd-reference --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 clean:
-	rm -f gcmd-reference abi.txt test-response test-receive
+	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle

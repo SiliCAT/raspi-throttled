@@ -37,8 +37,8 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A05 | Completion/event regression and safe negative tests | accepted, five host rounds |
 | D03.A06 | Fixed query / raw response evidence | accepted, CI and host |
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
-| D03.A08 | Receive deadline and offline error-path tests | implementation; CI and host pending |
-| D03.A09 | Full reference regression and remaining lifecycle error paths | pending |
+| D03.A08 | Receive deadline and offline error-path tests | core accepted; basic host regression folded into A09 |
+| D03.A09 | Full reference regression and remaining lifecycle error paths | tests added; CI and host pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
@@ -177,3 +177,20 @@ Only change receive policy: after the single successful QUEUE_MESSAGE, use block
 make check adds ten deterministic fake-clock/dequeue/sleep cases: immediate/delayed reply, empty queue deadline, late reply, EIO/EINTR/ENOTCONN, interrupted sleep, clock failure, and zero-length result passed to strict parser. They exercise the shared receive policy, not real ioctl failure injection. Existing 26 parser cases and ABI regression unchanged. Full lifecycle fault injection and process-level output gating remain separate work. Test executables not shipped.
 
 Host: verify new artifact, rerun --abi/--probe/--connect/--service, then one --query with outer timeout. Expect [INFO] DEQUEUE_MESSAGE nonblocking deadline=2000 ms, valid raw response and normalized value after teardown, RC=0. MESSAGE_AVAILABLE may appear because receive no longer sets blocking dequeue_pending. Review journal and module/device state. Do not induce firmware failure on production or retry a failed transaction.
+
+## D03.A08 acceptance (2026-12-13)
+
+- CI run 49151230111 success, commit 30036c255ed8b3e1ec602445399df9e303b70159; 10 receive and 26 parser cases passed.
+- Artifact 16691806149, independently recomputed ZIP SHA256 8ae0b90d3c2f597c2529cb49afc547d454a3dd6803b739c840510a5e20e31deb, seven manifest entries all match.
+- Frozen binary 793072 bytes, SHA256 cfb79f316f5d310b9ac5e91708d7b542be354d7809cf0ca2c40a8ea294e5f821 matches host.
+- Host --query handle 0x0000d001, nonblocking deadline 2000 ms, MESSAGE_AVAILABLE observed, response 18 bytes unchanged, strict validation and full teardown PASS, throttled_value=0x00000000, RC=0. Journal no entries for 30 minutes, module refs and device mode unchanged.
+- Basic independent CLI/ABI/probe/connect/service host regression not supplied for this artifact; fold into A09 rather than request duplicate rounds. Real firmware timeout not induced.
+
+## D03.A09 reference integration and bounded host regression
+
+Freeze A08 production source and binary. Add test-only linker wrappers for open/ioctl/close/pthread_create/pthread_join; test-lifecycle builds the same gcmd-reference.c with a fake VCHIQ device and no real device access. Mock worker delivers MESSAGE_AVAILABLE and CLOSED and waits for close ack; this is a simplified model, not the actual kernel. Eighteen process-level cases include valid zero/nonzero and injected open/config/version/connect/create/thread creation/send/receive/timeout/parse/await/ack/close service/shutdown/thread join/fd close failures. Check actual process exit code and normalized output absence on failure. AWAIT/CLOSE_DELIVERED failures are modeled with an error returned by CLOSE_SERVICE, not a proof of recovery from a real stalled kernel. Existing 36 tests unchanged. Test binary not shipped. External timeout remains required. No source/ABI/flags change to the delivered binary.
+
+Use the exact accepted A08 artifact for host regression (no new binary required):
+    bash tests/a09-host-regression.sh ./gcmd-reference
+
+Run as ordinary administrator; script checks frozen SHA256, uses sudo -n only for actual commands, validates safe negative paths, runs basic CLI/ABI/probe/connect/service and three sequential --query calls spaced one second apart, verifies lifecycle markers and normalized output, records optional GNU time statistics (or bash time if unavailable), then checks probe, module/device metadata and journal. Timing includes sudo/timeout wrappers; RSS, if present, is wrapper-level max RSS, not isolated program memory. No new packages required. Stop on first failure; no automatic retry, no production fault injection, no stress or concurrent queries. Three queries approved for finite regression only; nonzero history behavior and destructive-read semantics still unverified. Journal requires human review. A09 acceptance freezes the reference before D03.B.
