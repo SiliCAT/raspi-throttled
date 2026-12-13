@@ -91,6 +91,36 @@ _Static_assert(VQ_AWAIT_COMPLETION == 0xc020c407UL, "AWAIT_COMPLETION ioctl");
 _Static_assert(VQ_CLOSE_SERVICE == 0xc40bUL, "CLOSE_SERVICE ioctl");
 _Static_assert(VQ_CLOSE_DELIVERED == 0xc411UL, "CLOSE_DELIVERED ioctl");
 
+/* A06: one message element and VCHI-mode blocking dequeue. */
+struct vq_element {
+    const void *data;
+    uint32_t size;
+};
+struct vq_queue_message {
+    uint32_t handle;
+    uint32_t count;
+    const struct vq_element *elements;
+};
+struct vq_dequeue_message {
+    uint32_t handle;
+    int32_t blocking;
+    uint32_t bufsize;
+    void *buf;
+};
+#define VQ_QUEUE_MESSAGE _IOW(VQ_MAGIC, 4, struct vq_queue_message)
+#define VQ_DEQUEUE_MESSAGE _IOWR(VQ_MAGIC, 8, struct vq_dequeue_message)
+
+_Static_assert(sizeof(struct vq_element) == 16, "element size");
+_Static_assert(offsetof(struct vq_element, size) == 8, "element size offset");
+_Static_assert(sizeof(struct vq_queue_message) == 16, "queue size");
+_Static_assert(offsetof(struct vq_queue_message, elements) == 8, "elements offset");
+_Static_assert(sizeof(struct vq_dequeue_message) == 24, "dequeue size");
+_Static_assert(offsetof(struct vq_dequeue_message, blocking) == 4, "blocking offset");
+_Static_assert(offsetof(struct vq_dequeue_message, bufsize) == 8, "bufsize offset");
+_Static_assert(offsetof(struct vq_dequeue_message, buf) == 16, "dequeue buf offset");
+_Static_assert(VQ_QUEUE_MESSAGE == 0x4010c404UL, "QUEUE_MESSAGE ioctl");
+_Static_assert(VQ_DEQUEUE_MESSAGE == 0xc018c408UL, "DEQUEUE_MESSAGE ioctl");
+
 #define VQ_CONNECT _IO(VQ_MAGIC, 0)
 #define VQ_SHUTDOWN _IO(VQ_MAGIC, 1)
 #define VQ_LIB_VERSION _IO(VQ_MAGIC, 16)

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* D03.A04: optional GCMD service lifecycle; no firmware command. */
+/* D03.A06: optional single fixed GCMD query with raw response evidence. */
 #define _POSIX_C_SOURCE 200809L
 #include "vchiq_abi.h"
 #include <errno.h>
+#include <inttypes.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <pthread.h>
@@ -26,12 +27,19 @@ static void print_abi(void)
     printf("await_completion_ioctl=0x%08lx\n", (unsigned long)VQ_AWAIT_COMPLETION);
     printf("close_service_ioctl=0x%08lx\n", (unsigned long)VQ_CLOSE_SERVICE);
     printf("close_delivered_ioctl=0x%08lx\n", (unsigned long)VQ_CLOSE_DELIVERED);
+    printf("element_size=%zu\n", sizeof(struct vq_element));
+    printf("queue_message_size=%zu\n", sizeof(struct vq_queue_message));
+    printf("dequeue_message_size=%zu\n", sizeof(struct vq_dequeue_message));
+    printf("queue_message_ioctl=0x%08lx\n", (unsigned long)VQ_QUEUE_MESSAGE);
+    printf("dequeue_message_ioctl=0x%08lx\n", (unsigned long)VQ_DEQUEUE_MESSAGE);
 }
 
 struct service_context {
     int fd;
     uint32_t handle;
     unsigned int closed;
+    unsigned int message_events;
+    int query_mode;
     int failed;
 };
 
@@ -80,8 +88,17 @@ static void *completion_worker(void *opaque)
         } else if (event.reason == VQ_SERVICE_OPENED && !event.header) {
             puts("[INFO] OPENED event");
             fflush(stdout);
+        } else if (event.reason == VQ_MESSAGE_AVAILABLE && !event.header &&
+                   ctx->query_mode && ctx->closed == 0) {
+            /* VCHI stores payload in the kernel message queue. Main receives it.
+               Notification may be suppressed if DEQUEUE is already waiting. */
+            ctx->message_events++;
+            if (ctx->message_events > 1)
+                ctx->failed = 1;
+            puts("[INFO] MESSAGE_AVAILABLE event");
+            fflush(stdout);
         } else {
-            /* A04 sends no message and expects no data/bulk events. */
+            /* No bulk event or unsolicited message in service-only mode. */
             fprintf(stderr, "FAIL: unexpected event reason=%d\n", event.reason);
             ctx->failed = 1;
         }
@@ -99,9 +116,84 @@ static void fatal_lifecycle(const char *stage, int error)
     _Exit(1);
 }
 
-static int service_lifecycle(int fd, const struct vq_config *cfg)
+/* One fixed command. Keep the CREATE_SERVICE use reference until close.
+   This phase records framing; A07 establishes the strict value parser. */
+static int query_throttled(int fd, uint32_t handle)
 {
-    struct service_context ctx = {.fd = fd, .handle = VQ_INVALID_HANDLE};
+    static const char command[] = "get_throttled";
+    _Static_assert(sizeof(command) == 14, "fixed request including NUL");
+    const struct vq_element element = {
+        .data = command, .size = sizeof(command),
+    };
+    struct vq_queue_message send = {
+        .handle = handle, .count = 1, .elements = &element,
+    };
+    unsigned char response[4088] = {0};
+    struct vq_dequeue_message receive = {
+        .handle = handle, .blocking = 1,
+        .bufsize = sizeof(response), .buf = response,
+    };
+
+    puts("[INFO] QUEUE_MESSAGE get_throttled (14 bytes)");
+    fflush(stdout);
+    if (ioctl(fd, VQ_QUEUE_MESSAGE, &send) != 0) {
+        perror("VCHIQ QUEUE_MESSAGE");
+        return 1;
+    }
+    puts("[PASS] QUEUE_MESSAGE");
+    puts("[INFO] DEQUEUE_MESSAGE");
+    fflush(stdout);
+    int n = ioctl(fd, VQ_DEQUEUE_MESSAGE, &receive);
+    if (n < 0) {
+        perror("VCHIQ DEQUEUE_MESSAGE");
+        return 1;
+    }
+    if (n < 4 || (size_t)n > sizeof(response)) {
+        fprintf(stderr, "FAIL: invalid response length=%d\n", n);
+        return 1;
+    }
+    puts("[PASS] DEQUEUE_MESSAGE");
+    printf("response_length=%d\n", n);
+    printf("response_hex=");
+    for (int i = 0; i < n; i++)
+        printf("%02x", (unsigned int)response[i]);
+    putchar('\n');
+
+    uint32_t status = (uint32_t)response[0] |
+                      ((uint32_t)response[1] << 8) |
+                      ((uint32_t)response[2] << 16) |
+                      ((uint32_t)response[3] << 24);
+    printf("firmware_status=%" PRIu32 "\n", status);
+    /* Escape nonprintable bytes instead of passing firmware text to a terminal. */
+    printf("response_text=");
+    for (int i = 4; i < n; i++) {
+        unsigned char ch = response[i];
+        if (ch >= 0x20 && ch <= 0x7e && ch != '\\')
+            putchar(ch);
+        else
+            printf("\\x%02x", (unsigned int)ch);
+    }
+    putchar('\n');
+    fflush(stdout);
+    if (status != 0 || n <= 4) {
+        fputs("FAIL: firmware status or missing response payload\n", stderr);
+        return 1;
+    }
+    /* A06 only accepts the expected response family, not a parsed value. */
+    static const char prefix[] = "throttled=0x";
+    if ((size_t)(n - 4) <= sizeof(prefix) - 1 ||
+        memcmp(response + 4, prefix, sizeof(prefix) - 1) != 0) {
+        fputs("FAIL: unexpected GCMD response prefix\n", stderr);
+        return 1;
+    }
+    puts("[PASS] GCMD response captured; value parser pending A07");
+    return 0;
+}
+
+static int service_lifecycle(int fd, const struct vq_config *cfg, int query_mode)
+{
+    struct service_context ctx = {.fd = fd, .handle = VQ_INVALID_HANDLE,
+                                  .query_mode = query_mode};
     struct vq_create_service args = {
         .params = {.fourcc = VQ_GCMD, .userdata = &ctx,
                    .version = 1, .version_min = 1},
@@ -132,6 +224,7 @@ static int service_lifecycle(int fd, const struct vq_config *cfg)
     int err = pthread_create(&worker, NULL, completion_worker, &ctx);
     if (err != 0)
         fatal_lifecycle("pthread_create", err);
+    int query_rc = query_mode ? query_throttled(fd, ctx.handle) : 0;
     puts("[INFO] CLOSE_SERVICE");
     fflush(stdout);
     if (ioctl(fd, VQ_CLOSE_SERVICE, (unsigned long)ctx.handle) != 0)
@@ -150,7 +243,7 @@ static int service_lifecycle(int fd, const struct vq_config *cfg)
         return 1;
     }
     puts("[PASS] Completion thread joined");
-    return 0;
+    return query_rc;
 }
 
 static int probe(int connect_mode)
@@ -204,8 +297,8 @@ static int probe(int connect_mode)
         }
         puts("[PASS] CONNECT");
         fflush(stdout);
-        if (connect_mode == 2) {
-            rc = service_lifecycle(fd, &cfg);
+        if (connect_mode >= 2) {
+            rc = service_lifecycle(fd, &cfg, connect_mode == 3);
             goto out;
         }
         /* No services have been registered on this instance. */
@@ -222,7 +315,8 @@ out:
         perror("close /dev/vchiq");
         rc = 1;
     }
-    if (rc == 0 && (puts(connect_mode == 2 ? "[PASS] GCMD service lifecycle and close" :
+    if (rc == 0 && (puts(connect_mode == 3 ? "[PASS] GCMD query lifecycle and close" :
+                          connect_mode == 2 ? "[PASS] GCMD service lifecycle and close" :
                           connect_mode ? "[PASS] CONNECT lifecycle and close" :
                           "[PASS] GET_CONFIG and close") == EOF ||
                     fflush(stdout) == EOF))
@@ -242,13 +336,16 @@ int main(int argc, char **argv)
         return probe(1);
     if (argc == 2 && strcmp(argv[1], "--service") == 0)
         return probe(2);
+    if (argc == 2 && strcmp(argv[1], "--query") == 0)
+        return probe(3);
     if (argc == 2 && strcmp(argv[1], "--help") == 0) {
-        puts("Usage: gcmd-reference --abi | --probe | --connect | --service | --help");
+        puts("Usage: gcmd-reference --abi | --probe | --connect | --service | --query | --help");
         puts("--abi: offline ABI report; --probe: GET_CONFIG only");
         puts("--connect: LIB_VERSION, CONNECT, SHUTDOWN and close; no GCMD");
         puts("--service: open and close GCMD; no firmware command");
+        puts("--query: one fixed get_throttled; raw response evidence");
         return 0;
     }
-    fputs("Usage: gcmd-reference --abi | --probe | --connect | --service | --help\n", stderr);
+    fputs("Usage: gcmd-reference --abi | --probe | --connect | --service | --query | --help\n", stderr);
     return 2;
 }

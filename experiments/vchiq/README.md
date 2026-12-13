@@ -34,8 +34,9 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A02 | C offline report and host GET_CONFIG | accepted, Run #2 and host |
 | D03.A03 | CONNECT | accepted, Run #3 and host |
 | D03.A04 | GCMD service lifecycle | accepted, Run #4 and host |
-| D03.A05 | Completion/event regression and safe negative tests | host regression pending |
-| D03.A06-A09 | Query, parse, timeout, build and host regression | pending |
+| D03.A05 | Completion/event regression and safe negative tests | accepted, five host rounds |
+| D03.A06 | Fixed query / raw response evidence | implementation; CI and host pending |
+| D03.A07-A09 | Strict parser, timeout, build and host regression | pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
@@ -123,3 +124,23 @@ Expect CREATE_SERVICE GCMD with dynamic handle, CLOSED / CLOSE_DELIVERED, CLOSE_
 Use the exact accepted Run #4 binary (SHA256 above). No C, ABI, compiler, workflow or production changes in this phase. Run tests/a05-host-regression.sh as the regular administrator account, passing the absolute or relative binary path. The script verifies the accepted hash, refuses root invocation or a device already accessible to the caller, checks invalid CLI and denied open without sudo, then runs five sequential --service calls under sudo/timeout, checking all success markers and stopping at the first error. It compares driver/module and device metadata before/after, prints kernel journal from test start, and reruns --probe. Review kernel journal manually: no new VCHIQ errors/warnings, no unexpected changes. Do not run a retry after a failure or unload the shared driver.
 
 A05 is a bounded host regression, not stress, concurrent-client testing or forced firmware failure. No automatic retry, no fault injection on production. The normal CLOSED event path and negative CLI/access paths are tested; injected AWAIT_COMPLETION/CLOSE_DELIVERED failures and uninterruptible waits remain unverified and must not be claimed as covered. A06 introduces the first fixed firmware query only after A05 acceptance.
+
+## D03.A05 acceptance (2026-12-13)
+
+- Host used accepted Run #4 binary SHA256 8a1deb82b8a91567291a9f0b37cac83437184579b64fdb8f22e6132f35d79d00.
+- Initial regression script 65c4065 stopped at redundant sudo -v before privileged calls; 0f31c79 removed it and made actual sudo calls noninteractive. No sudoers changes.
+- Revised script: invalid CLI RC=2, ordinary-user device open denied RC=1; all five sequential --service calls RC=0 with CLOSED/CLOSE_DELIVERED and thread join. Handles 0x00004001 through 0x00008001 in 0x1000 steps.
+- Post-test --probe exact baseline, module count/reference list and device metadata unchanged, journal no entries in test window. Normal lifecycle and safe negative gates accepted, not proof of leak freedom or injected ioctl failure coverage.
+
+## D03.A06 first fixed GCMD query
+
+Sources: Linux v6.12 vchiq_ioctl.h, include/linux/raspberrypi/vchiq.h (element), vchiq_dev.c queue/dequeue and vchiq_arm.c VCHI message callback; legacy userland vchiq_lib.c vchi_msg_queue/vchi_msg_dequeue and vc_vchi_gencmd.c. New ABI: element 16, queue 16, dequeue 24 bytes; ioctl 0x4010c404 / 0xc018c408. Existing CREATE_SERVICE acquires a use reference; keep it through the single transaction and normal close rather than add use/release transitions. VCHI mode queues payload in kernel; main uses blocking DEQUEUE; completion worker may see MESSAGE_AVAILABLE or none if dequeue already pending. Keep modern close acknowledgement.
+
+--query sends exactly 14 bytes (get_throttled plus NUL), once, then reads one response of at most 4088 bytes. Print entire raw response in hex, length, little-endian four-byte firmware status and escaped payload. Require status zero and expected throttled=0x prefix; this is a capture experiment, not strict parsing of the uint32 or its terminator (A07). No arbitrary command, no retry, no collector integration. On errors return nonzero after attempted normal teardown; outer timeout remains required and cannot guarantee interruption of every kernel wait. No assumption yet that GCMD sticky bits equal zero-input mailbox query, or are non-clearing. Do not induce undervoltage or other faults on production.
+
+After verified new artifact download, rerun --abi, --probe, --connect and --service, each with RC=0. Then execute exactly one:
+
+    sudo -n /usr/bin/timeout --kill-after=2s 10s ./gcmd-reference --query
+    echo "RC=$?"
+
+Capture raw hex, length, status, escaped response text and closure markers. Review kernel journal and module/device metadata. Stop on timeout, error, unexpected data or kernel anomaly. Do not repeat query until response evidence is reviewed. A07 will freeze response grammar and offline parser tests, D04 compares history semantics with the mailbox module.
