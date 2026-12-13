@@ -35,12 +35,11 @@ cat "$tmp/denied"
 [[ $rc == 1 ]] || fail "unprivileged service RC=$rc"
 grep -Fxq 'open /dev/vchiq: Permission denied' "$tmp/denied" || fail "unexpected access error"
 echo "[PASS] unprivileged open denied"
-sudo -v
 echo "===== A05.03 Sequential lifecycle ====="
 for round in 1 2 3 4 5; do
     echo "--- round $round/5 ---"
     rc=0
-    sudo /usr/bin/timeout --kill-after=2s 10s "$bin" --service >"$tmp/round" 2>&1 || rc=$?
+    sudo -n /usr/bin/timeout --kill-after=2s 10s "$bin" --service >"$tmp/round" 2>&1 || rc=$?
     cat "$tmp/round"
     [[ $rc == 0 ]] || fail "round $round RC=$rc; stop without retry"
     grep -Eq '^\[PASS\] CREATE_SERVICE GCMD handle=0x[0-9a-f]{8}$' "$tmp/round" || fail "missing service open"
@@ -51,10 +50,10 @@ for round in 1 2 3 4 5; do
     sleep 1
 done
 echo "===== A05.04 Post-test probe ====="
-sudo /usr/bin/timeout --kill-after=2s 10s "$bin" --probe
+sudo -n /usr/bin/timeout --kill-after=2s 10s "$bin" --probe
 echo "===== A05.05 Post-test state ====="
 snapshot | tee "$tmp/after"
 diff -u "$tmp/before" "$tmp/after"
 echo "[PASS] module/device metadata unchanged"
-sudo journalctl -k -b --since "$start" --no-pager
+sudo -n journalctl -k -b --since "$start" --no-pager
 echo "[PASS] automated checks; kernel journal requires manual review"
