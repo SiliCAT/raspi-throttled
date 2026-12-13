@@ -39,8 +39,8 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | B06 accepted; B05 binary frozen; B07 paired comparison pending |
-| D04 | Compare with matching kernel module including sticky semantics | pending |
+| D03.B | Single-thread minimization | B07 accepted; B08 selects B as conditional product candidate |
+| D04 | Compare with matching kernel module including sticky semantics | D04.01 read-only target preflight pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
 
@@ -252,3 +252,24 @@ Use frozen B05 binary with tests/b06-host-regression.sh. The script repeats safe
 ## D03.B07 paired A/B measurements
 
 Use the exact frozen executables with tests/b07-ab-comparison.sh ./gcmd-reference ./gcmd-minimal. No new packages or recompilation. Four pairs AB, BA, BA, AB, total eight sequential queries spaced one second apart. All samples validate lifecycle and normalized value; stop on first failure, no retry/concurrency/stress. Record raw values rather than force equality; sequential differences may reflect real state changes. Bash time always measures sudo/timeout wrapper. If /usr/bin/time already exists, insert it inside sudo/timeout to measure the target command's wall/CPU/max RSS (GNU time resolution and exec overhead apply). Otherwise report program metrics unavailable; do not install anything. Record pre/post load and module/device metadata, post-test probes and journal. Small sample intended for gross practical comparison, not a statistically powered claim. A/B same-function measurements precede B08 selection; D04/D06 remain open.
+
+## D03.B07 paired comparison acceptance (2026-12-13)
+
+Frozen A and B hashes/sizes matched. Target 6.12.121+deb13-arm64; four counterbalanced pairs AB/BA/BA/AB, eight RC=0, identical raw zero responses and normalized values in every pair. All lifecycle checks passed. Handles 0x00019001 through 0x00020001 in execution order. Both post-test GET_CONFIG probes succeeded, module references and device metadata unchanged, journal no entries. Loadavg before/after 0.02 0.14 0.16. No GNU time; program-specific timings/RSS unavailable.
+
+| Pair | Order | A wall/user/sys ms | B wall/user/sys ms |
+|---|---|---|---|
+| 1 | AB | 209/12/61 | 172/13/54 |
+| 2 | BA | 170/22/44 | 453/13/59 |
+| 3 | BA | 170/22/45 | 172/7/61 |
+| 4 | AB | 168/23/42 | 171/8/58 |
+
+All samples retained. Mean wall A 179.25 ms, B 242 ms; median wall A 170 ms, B 172 ms. Mean total CPU A 67.75 ms, B 68.25 ms; median CPU A 66.5 ms, B 67.5 ms. B's 453 ms sample is real; only 72 ms CPU, versus 66-68 ms on the other B samples. No per-stage timing, so source of delay unknown; possible waiting/scheduling/wrapper delay, not evidence of a particular cause. Four pairs do not establish statistical equivalence or tail-latency superiority. Both typical wrapper costs are small for a low-frequency collector. No production stress or extra packages for RSS.
+
+## D03.B08 conditional technical selection
+
+Choose B (frozen gcmd-minimal from c93e693) as the candidate for D04/D05/D06, not a production release. Advantages: one userspace thread, no cross-thread close acknowledgement coordination, 82368 bytes (10.39%) smaller at same compiler/static unstripped build, same strict parser and receive policy, 30 independent lifecycle cases plus 36 shared tests, observed normal query and close success. A (frozen gcmd-reference from 30036c2) remains the modern client-8 reference and research alternative, not an automatic retry/fallback. B depends on retained legacy client-6 semantics; upstream v6.12/v6.19 source evidence and current host runs are positive but not a future ABI promise. No speed/RSS advantage claimed. Revisit selection if D04/D06 expose semantic or compatibility failure. Both sources, build inputs and tests stay frozen; no production collector switch. D03 research scope complete.
+
+## D04.01 target preflight
+
+Original kernel module remains the semantic reference (RPI_FIRMWARE_GET_THROTTLED, input value zero; no clear requested, strict tag/response checks). A/B above compares two userspace clients, not the mailbox property route. Current host runs 6.12.121+deb13-arm64; existing kernel module workflow is pinned to 6.12.107+deb13-arm64 / 6.12.107-1 / older snapshot and old target CRC evidence. Do not load the old binary or reuse old CRCs as current evidence. First obtain current installed image version, firmware version, module/sysfs presence and target Module.symvers evidence if headers already exist; do not install headers or compile on production. If matching module missing, design isolated CI build with current exact image/header/common/kbuild packages, verified snapshot, full vermagic and all symbol CRCs checked against that target; retain main and original module source. Only after independent artifact acceptance consider temporary load, no persistent deployment or collector switch. D04 compare sequential mailbox/GCMD observations in balanced order; preserve raw full 32-bit values and RC, do not clear history or deliberately induce undervoltage/overheat on production. All-zero matching cannot prove nonzero/sticky semantics; capture naturally occurring nonzero evidence or plan safe independent lab validation. D06 same binary across kernels still required.
