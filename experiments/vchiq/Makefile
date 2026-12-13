@@ -35,8 +35,8 @@ check-minimal: gcmd-minimal
 	./gcmd-minimal --abi > minimal-abi.txt
 	diff -u tests/expected-minimal-abi.txt minimal-abi.txt
 	./gcmd-minimal --help
-	@rc=0; ./gcmd-minimal --invalid >/dev/null 2>&1 || rc=$?; test "$rc" -eq 2
-	@rc=0; ./gcmd-minimal --query >/dev/null 2>&1 || rc=$?; test "$rc" -eq 2
+	@rc=0; ./gcmd-minimal --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
+	@rc=0; ./gcmd-minimal --query >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 clean:
 	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle gcmd-minimal minimal-abi.txt
