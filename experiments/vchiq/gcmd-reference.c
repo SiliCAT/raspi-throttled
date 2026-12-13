@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* D03.A06: optional single fixed GCMD query with raw response evidence. */
+/* D03.A07: strict response validation after a single fixed GCMD query. */
 #define _POSIX_C_SOURCE 200809L
 #include "vchiq_abi.h"
+#include "gcmd-response.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <fcntl.h>
@@ -117,8 +118,8 @@ static void fatal_lifecycle(const char *stage, int error)
 }
 
 /* One fixed command. Keep the CREATE_SERVICE use reference until close.
-   This phase records framing; A07 establishes the strict value parser. */
-static int query_throttled(int fd, uint32_t handle)
+   Preserve raw diagnostics; normalize only after validated teardown. */
+static int query_throttled(int fd, uint32_t handle, uint32_t *value)
 {
     static const char command[] = "get_throttled";
     _Static_assert(sizeof(command) == 14, "fixed request including NUL");
@@ -175,22 +176,16 @@ static int query_throttled(int fd, uint32_t handle)
     }
     putchar('\n');
     fflush(stdout);
-    if (status != 0 || n <= 4) {
-        fputs("FAIL: firmware status or missing response payload\n", stderr);
+    if (gcmd_parse_throttled(response, (size_t)n, value) != 0) {
+        fputs("FAIL: invalid GCMD throttled response\n", stderr);
         return 1;
     }
-    /* A06 only accepts the expected response family, not a parsed value. */
-    static const char prefix[] = "throttled=0x";
-    if ((size_t)(n - 4) <= sizeof(prefix) - 1 ||
-        memcmp(response + 4, prefix, sizeof(prefix) - 1) != 0) {
-        fputs("FAIL: unexpected GCMD response prefix\n", stderr);
-        return 1;
-    }
-    puts("[PASS] GCMD response captured; value parser pending A07");
+    puts("[PASS] GCMD response validated");
     return 0;
 }
 
-static int service_lifecycle(int fd, const struct vq_config *cfg, int query_mode)
+static int service_lifecycle(int fd, const struct vq_config *cfg, int query_mode,
+                             uint32_t *value)
 {
     struct service_context ctx = {.fd = fd, .handle = VQ_INVALID_HANDLE,
                                   .query_mode = query_mode};
@@ -224,7 +219,7 @@ static int service_lifecycle(int fd, const struct vq_config *cfg, int query_mode
     int err = pthread_create(&worker, NULL, completion_worker, &ctx);
     if (err != 0)
         fatal_lifecycle("pthread_create", err);
-    int query_rc = query_mode ? query_throttled(fd, ctx.handle) : 0;
+    int query_rc = query_mode ? query_throttled(fd, ctx.handle, value) : 0;
     puts("[INFO] CLOSE_SERVICE");
     fflush(stdout);
     if (ioctl(fd, VQ_CLOSE_SERVICE, (unsigned long)ctx.handle) != 0)
@@ -253,6 +248,7 @@ static int probe(int connect_mode)
         .config_size = sizeof(cfg),
         .pconfig = &cfg,
     };
+    uint32_t value = 0;
     int rc = 1;
     int fd = open("/dev/vchiq", O_RDWR | O_CLOEXEC);
     if (fd < 0) {
@@ -298,7 +294,7 @@ static int probe(int connect_mode)
         puts("[PASS] CONNECT");
         fflush(stdout);
         if (connect_mode >= 2) {
-            rc = service_lifecycle(fd, &cfg, connect_mode == 3);
+            rc = service_lifecycle(fd, &cfg, connect_mode == 3, &value);
             goto out;
         }
         /* No services have been registered on this instance. */
@@ -320,6 +316,11 @@ out:
                           connect_mode ? "[PASS] CONNECT lifecycle and close" :
                           "[PASS] GET_CONFIG and close") == EOF ||
                     fflush(stdout) == EOF))
+        rc = 1;
+    /* A07: no normalized result until query, close ack, join and fd close pass. */
+    if (rc == 0 && connect_mode == 3 &&
+        (printf("throttled_value=0x%08" PRIx32 "\n", value) < 0 ||
+         fflush(stdout) == EOF))
         rc = 1;
     return rc;
 }
@@ -343,7 +344,7 @@ int main(int argc, char **argv)
         puts("--abi: offline ABI report; --probe: GET_CONFIG only");
         puts("--connect: LIB_VERSION, CONNECT, SHUTDOWN and close; no GCMD");
         puts("--service: open and close GCMD; no firmware command");
-        puts("--query: one fixed get_throttled; raw response evidence");
+        puts("--query: one fixed get_throttled; strict response and normalized value");
         return 0;
     }
     fputs("Usage: gcmd-reference --abi | --probe | --connect | --service | --query | --help\n", stderr);

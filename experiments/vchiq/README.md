@@ -35,8 +35,9 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A03 | CONNECT | accepted, Run #3 and host |
 | D03.A04 | GCMD service lifecycle | accepted, Run #4 and host |
 | D03.A05 | Completion/event regression and safe negative tests | accepted, five host rounds |
-| D03.A06 | Fixed query / raw response evidence | implementation; CI and host pending |
-| D03.A07-A09 | Strict parser, timeout, build and host regression | pending |
+| D03.A06 | Fixed query / raw response evidence | accepted, CI and host |
+| D03.A07 | Strict parser and fail-closed normalized result | implementation; CI and host pending |
+| D03.A08-A09 | Timeout/transport error-path and full reference regression | pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
@@ -144,3 +145,18 @@ After verified new artifact download, rerun --abi, --probe, --connect and --serv
     echo "RC=$?"
 
 Capture raw hex, length, status, escaped response text and closure markers. Review kernel journal and module/device metadata. Stop on timeout, error, unexpected data or kernel anomaly. Do not repeat query until response evidence is reviewed. A07 will freeze response grammar and offline parser tests, D04 compares history semantics with the mailbox module.
+
+## D03.A06 acceptance (2026-12-13)
+
+- CI run 49137287990 success, commit c05711fa1f93e28d12189d515081df6314b0fc3a, artifact 16684904850. Independently verified ZIP SHA256 fda11ba13e6e6b5347e7cfbb46bd6df39af9c55864a4984e01f5bb87342a855e and all seven manifest entries.
+- Binary 792672 bytes, SHA256 ea98b9be0676aa5b4f85ed2312fdf4f14062aad716d1c69fe9532ea7d29b5ae3 matches host. --abi, --probe, --connect and --service RC=0.
+- Single --query RC=0, handle 0x0000a001, QUEUE and DEQUEUE PASS, length 18, raw 000000007468726f74746c65643d30783000, firmware status 0, text throttled=0x0 followed by NUL. All close/ack/shutdown/join/fd-close markers passed.
+- Kernel journal no entries for 30 minutes; module references and root:root 0600 unchanged. No nonzero history bit observed, no assertion about destructive reads or semantic equivalence.
+
+## D03.A07 strict response parser
+
+Freeze a narrow admission grammar from the observed frame: four zero status bytes, ASCII throttled=0x, 1..8 ASCII hex digits, exactly one final NUL; no whitespace, extra bytes or embedded NUL. The 8-digit maximum is the uint32 domain, not a claim that all lengths have been observed on hardware. Preserve all 32 bits, including unknown bits. No value is committed on parse failure. Retain raw diagnostics; the normalized diagnostic line throttled_value=0x%08x appears only after successful query, close acknowledgement, shutdown, worker join and fd close. This is not yet the final collector CLI; consumers must check RC=0. No changes to ioctl ABI, worker, service lifecycle, command or static link setup.
+
+make check runs the shared parser against 26 offline cases (observed zero, synthetic nonzero/current/history/unknown bits, max uint32, malformed status/prefix/length/hex/terminator, null pointers). Synthetic cases do not establish firmware bit semantics. CI never opens the device. The test executable is not shipped in the artifact. External timeout remains the required guard; internal deadline and transport-error injection remain A08-A09 work, not covered by A07. No production fault injection.
+
+After new artifact verification, rerun --abi, --probe, --connect, --service. Then one --query under the same sudo -n /usr/bin/timeout --kill-after=2s 10s guard. Expect raw evidence and [PASS] GCMD response validated, normal teardown, then throttled_value=0x00000000 if the firmware again returns zero, RC=0. Check kernel journal and module/device metadata. Stop on failure. No cyclic collection or claim of historical bit equivalence.
