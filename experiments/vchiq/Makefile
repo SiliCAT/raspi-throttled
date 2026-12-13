@@ -31,7 +31,11 @@ check: gcmd-reference test-response test-receive test-lifecycle
 gcmd-minimal: gcmd-minimal.c vchiq_abi.h gcmd-response.h gcmd-receive.h
 	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) $(LDFLAGS) -o $@ gcmd-minimal.c
 
-check-minimal: gcmd-minimal
+test-minimal-lifecycle: gcmd-minimal.c vchiq_abi.h gcmd-response.h gcmd-receive.h tests/mock-minimal-vchiq.c
+	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl,--wrap=close -o $@ gcmd-minimal.c tests/mock-minimal-vchiq.c
+
+check-minimal: gcmd-minimal test-minimal-lifecycle
+	sh tests/test-minimal-lifecycle.sh
 	./gcmd-minimal --abi > minimal-abi.txt
 	diff -u tests/expected-minimal-abi.txt minimal-abi.txt
 	./gcmd-minimal --help
@@ -39,4 +43,4 @@ check-minimal: gcmd-minimal
 	@rc=0; ./gcmd-minimal --query extra >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 clean:
-	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle gcmd-minimal minimal-abi.txt
+	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle gcmd-minimal minimal-abi.txt test-minimal-lifecycle

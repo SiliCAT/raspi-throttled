@@ -39,7 +39,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | B03/B04 initial lifecycle accepted; B05 query implemented, CI/host pending |
+| D03.B | Single-thread minimization | B05 accepted; B06 independent tests added, CI/host pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
@@ -228,3 +228,15 @@ B04 host: download and verify separate minimal artifact, chmod u+x gcmd-minimal 
 Port the A08 transport adapter/query routine verbatim into gcmd-minimal.c; use the unchanged shared gcmd-response.h and gcmd-receive.h. One get_throttled request of 14 bytes, 4088-byte receive buffer, 2000 ms monotonic receive deadline with 10 ms empty-queue polling. No retransmission. Keep B04 client-6 single-thread lifecycle. Query mode permits at most one MESSAGE_AVAILABLE before CLOSED; service-only still rejects it. Do not require the optional notification. Drain after successful CLOSE_SERVICE and SHUTDOWN even on query failure; publish throttled_value only after successful query, drain and fd close. No pthread, no explicit CLOSE_DELIVERED, no kernel ABI change. A reference, shared headers, existing 54 tests and workflow unchanged. B ABI report adds existing queue/dequeue declarations; CLI check rejects --query extra instead of bare --query (CI never accesses device). B-specific process-level fault injection remains B06.
 
 Host: verify new B artifact, keep frozen A and previous B03 binary separately if available. Rerun --abi, --probe, --connect and --service; then one --query under sudo -n /usr/bin/timeout --kill-after=2s 10s. Expect strict response evidence, CLOSE_SERVICE, SHUTDOWN, optional MESSAGE_AVAILABLE consumed during drain, exactly one CLOSED, AWAIT=0, single-thread query lifecycle and close, normalized value and RC=0. Check journal and module/device metadata. Stop on first failure; no hardware fault injection, no cyclic collection. Nonzero sticky semantics and cross-kernel compatibility remain open.
+
+## D03.B05 acceptance (2026-12-13)
+
+- CI 49159384163 at c93e693006b92770fbd3424110dba01e65667428 succeeded. A artifact 16695325897 ZIP SHA256 5632a62d3da97a0c80c0cfdc6734a78f3ad989b99ce80e9b77e90bf577c33857; B artifact 16695300968 ZIP SHA256 2253336d16c93990aa496c73d91f0d98b200d0c33df1b91f952e27de15814227. Independently verified both ZIP hashes and 14 manifest entries. A unchanged at 793072 bytes and frozen SHA256. B 710704 bytes SHA256 cc8a4e65a0ad0676b7e49042b90f01a7c3a15f4173c5664ac4300437bd009eec matches host.
+- Host ABI/probe/connect/service RC=0, handle 0x00013001, CLOSED=1/messages=0. Query handle 0x00014001, fixed request and nonblocking receive, same 18-byte zero frame, strict validation, successful CLOSE/SHUTDOWN, MESSAGE_AVAILABLE then CLOSED, completion_events=2 opened=0 closed=1 messages=1, AWAIT=0, fd close, normalized zero, RC=0. Kernel journal empty, module and permissions unchanged.
+- B05 is 82368 bytes smaller than A09 (10.39%), same compiler/static/unstripped build. No isolated memory or CPU comparison yet. This is a successful normal transaction, not proof of all failure paths or sticky-bit equivalence.
+
+## D03.B06 independent single-thread regression
+
+Freeze B05 source and binary. Add separate linker-wrapped fake device (no pthread, no real device) and 30 process-level tests. Enforce order and valid arguments, client version 6, one command, no CLOSE_DELIVERED, drain only after shutdown. Tests cover normal zero/nonzero, optional notifications, service-only, injected open/config/version/connect/create/send/receive/timeout/parse/close/shutdown/await/fd-close failures and malformed, missing, duplicate or out-of-order completions. Verify exit status, final value on success, absence of value on failure; query errors must still drain and close in the mock. Real kernel failure or resource release cannot be proven by this model. A's 54 cases and shared helpers unchanged; check-minimal adds B tests. Test executable excluded from artifact. No hardware fault injection.
+
+Use frozen B05 binary with tests/b06-host-regression.sh. The script repeats safe negative CLI/access and three sequential queries, checks all lifecycle markers and exactly one value, verifies post-test state. It records wrapper-level timing (GNU time if available, otherwise Bash time), not isolated process RSS/CPU. No retry; stop on anomaly. B07 can use these preliminary measurements but a fair timed A/B comparison needs same-session measurements. No new production source or dependency.
