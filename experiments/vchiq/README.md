@@ -33,8 +33,8 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A01 | Freeze GET_CONFIG ABI subset | accepted, Run #2 and host |
 | D03.A02 | C offline report and host GET_CONFIG | accepted, Run #2 and host |
 | D03.A03 | CONNECT | accepted, Run #3 and host |
-| D03.A04 | GCMD service lifecycle | implementation; CI and host pending |
-| D03.A05 | Completion/event error-path regression | pending (basic close ack moved to A04) |
+| D03.A04 | GCMD service lifecycle | accepted, Run #4 and host |
+| D03.A05 | Completion/event regression and safe negative tests | host regression pending |
 | D03.A06-A09 | Query, parse, timeout, build and host regression | pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
@@ -108,3 +108,18 @@ Run after new artifact checksum verification and --abi/--probe/--connect regress
     ls -l /dev/vchiq
 
 Expect CREATE_SERVICE GCMD with dynamic handle, CLOSED / CLOSE_DELIVERED, CLOSE_SERVICE, SHUTDOWN, completion thread joined, fd closed, RC=0; event ordering may interleave. No data or bulk operation. Stop if failure, timeout or new kernel anomaly; do not unload the shared driver. A04 is not a complete event/error-path test (A05).
+
+## D03.A04 acceptance (2026-12-13)
+
+- Run #4 https://github.com/SiliCAT/raspi-throttled/actions/runs/49132744972 completed successfully; source e8b23793975c6e3dcd0ec53fc70984eb52712966.
+- Artifact 16684086310, ZIP SHA256 8a5fece6d75dff37185a889cc1c83274deef35d6d00ad8ba6459efa7804fcec9; independently downloaded and all seven manifest entries verified.
+- Binary 792376 bytes; SHA256 8a1deb82b8a91567291a9f0b37cac83437184579b64fdb8f22e6132f35d79d00, identical to host checksum.
+- Host --abi, --probe and --connect all RC=0. New layouts 32/48/32/32; ioctl numbers c030c402/c020c407/c40b/c411 match.
+- Host --service: CREATE_SERVICE GCMD handle 0x00003001, CLOSED/CLOSE_DELIVERED, CLOSE_SERVICE, SHUTDOWN, worker join, fd close all PASS, RC=0. No firmware command was queued.
+- Kernel journal no entries in 30-minute window; vchiq reference count 3 and root:root 0600 unchanged. This proves GCMD service availability and one normal lifecycle on this host, not query semantics or all failure paths.
+
+## D03.A05 repeatability and safe negative paths
+
+Use the exact accepted Run #4 binary (SHA256 above). No C, ABI, compiler, workflow or production changes in this phase. Run tests/a05-host-regression.sh as the regular administrator account, passing the absolute or relative binary path. The script verifies the accepted hash, refuses root invocation or a device already accessible to the caller, checks invalid CLI and denied open without sudo, then runs five sequential --service calls under sudo/timeout, checking all success markers and stopping at the first error. It compares driver/module and device metadata before/after, prints kernel journal from test start, and reruns --probe. Review kernel journal manually: no new VCHIQ errors/warnings, no unexpected changes. Do not run a retry after a failure or unload the shared driver.
+
+A05 is a bounded host regression, not stress, concurrent-client testing or forced firmware failure. No automatic retry, no fault injection on production. The normal CLOSED event path and negative CLI/access paths are tested; injected AWAIT_COMPLETION/CLOSE_DELIVERED failures and uninterruptible waits remain unverified and must not be claimed as covered. A06 introduces the first fixed firmware query only after A05 acceptance.
