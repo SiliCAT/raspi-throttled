@@ -28,7 +28,7 @@ check: gcmd-reference test-response test-receive test-lifecycle
 	@rc=0; ./gcmd-reference --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 # B03: same compiler/static link policy; no explicit pthread flag.
-gcmd-minimal: gcmd-minimal.c vchiq_abi.h
+gcmd-minimal: gcmd-minimal.c vchiq_abi.h gcmd-response.h gcmd-receive.h
 	$(CC) $(CPPFLAGS) $(filter-out -pthread,$(CFLAGS)) $(LDFLAGS) -o $@ gcmd-minimal.c
 
 check-minimal: gcmd-minimal
@@ -36,7 +36,7 @@ check-minimal: gcmd-minimal
 	diff -u tests/expected-minimal-abi.txt minimal-abi.txt
 	./gcmd-minimal --help
 	@rc=0; ./gcmd-minimal --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
-	@rc=0; ./gcmd-minimal --query >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
+	@rc=0; ./gcmd-minimal --query extra >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 clean:
 	rm -f gcmd-reference abi.txt test-response test-receive test-lifecycle gcmd-minimal minimal-abi.txt

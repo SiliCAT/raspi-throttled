@@ -39,7 +39,7 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
 | D03.A08 | Receive deadline and offline error-path tests | accepted, including A09 host regression |
 | D03.A09 | Full reference regression and remaining lifecycle error paths | accepted; reference frozen |
-| D03.B | Single-thread minimization | B03 implemented; CI and B04 host pending |
+| D03.B | Single-thread minimization | B03/B04 initial lifecycle accepted; B05 query implemented, CI/host pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
 | D06 | Same binary across kernel versions | pending |
@@ -216,3 +216,15 @@ Add independent gcmd-minimal.c using the unchanged A-series native ABI header. N
 B03 --probe admits the reviewed 4088-byte payload capacity and driver version >=7 with min <=6; --connect declares version 6 once on a fresh fd; --service opens GCMD (version/min=1, is_vchi=1), closes, shuts down, then drains count=1 events using 4096-byte fallback buffer. Accept optional OPENED before exactly one CLOSED, then AWAIT=0; reject message/bulk/unknown/duplicate events, invalid cookie/header, more than 8 events or missing CLOSED. Failure skips unsafe drain if close/shutdown failed, attempts fd close, returns nonzero. External timeout remains required; kernel release may block. This is service-only, not a query or complete production client.
 
 B04 host: download and verify separate minimal artifact, chmod u+x gcmd-minimal (ZIP may lose mode), run --abi/--help without sudo, --probe/--connect/--service under sudo -n /usr/bin/timeout --kill-after=2s 10s. Run only one initial --service, inspect CLOSED consumption and AWAIT=0, RC=0, kernel journal and module/device metadata before further repeats. Stop on error or timeout; no driver unload, no automatic retry. No real get_throttled until B05. A-series frozen binary remains the reference.
+
+## D03.B03-B04 acceptance (2026-12-13)
+
+- First B03 CI 49156812479 compiled both programs and passed all A tests; B CLI recipe incorrectly used single dollar signs. Test-only fix c144f04 doubled them. CI 49158535799 successful.
+- Independent ZIP/manifest verification: A artifact 16695230871 SHA256 def8cbd833831b37ed718ef57fa4acb0416c5d449e7ac9491d263cc2186fcc76, B artifact 16695002001 SHA256 6d7d5c602a56efabb52cbe1610eaec219f64547160e843894bc874f838f7b2ca; 7/7 entries each. A binary remains 793072 bytes and frozen SHA256 cfb79f316f5d310b9ac5e91708d7b542be354d7809cf0ca2c40a8ea294e5f821.
+- B binary 709928 bytes SHA256 3c444c78ecf5d32f76f6c05e7f668affdff20fadb0552f5bbd16e11cae5e1d17 matches host. Native static unstripped ELF. B04 ABI/probe/connect/service RC=0. Host GCMD handle 0x00012001, CLOSE_SERVICE without CLOSE_DELIVERED, SHUTDOWN, one CLOSED consumed, AWAIT=0 and close PASS. Module/device unchanged, journal no entries. This is one initial service-only lifecycle; repeated runs deferred to B05/B06. Size difference 83144 bytes, not yet a like-for-like functional comparison.
+
+## D03.B05 fixed firmware query
+
+Port the A08 transport adapter/query routine verbatim into gcmd-minimal.c; use the unchanged shared gcmd-response.h and gcmd-receive.h. One get_throttled request of 14 bytes, 4088-byte receive buffer, 2000 ms monotonic receive deadline with 10 ms empty-queue polling. No retransmission. Keep B04 client-6 single-thread lifecycle. Query mode permits at most one MESSAGE_AVAILABLE before CLOSED; service-only still rejects it. Do not require the optional notification. Drain after successful CLOSE_SERVICE and SHUTDOWN even on query failure; publish throttled_value only after successful query, drain and fd close. No pthread, no explicit CLOSE_DELIVERED, no kernel ABI change. A reference, shared headers, existing 54 tests and workflow unchanged. B ABI report adds existing queue/dequeue declarations; CLI check rejects --query extra instead of bare --query (CI never accesses device). B-specific process-level fault injection remains B06.
+
+Host: verify new B artifact, keep frozen A and previous B03 binary separately if available. Rerun --abi, --probe, --connect and --service; then one --query under sudo -n /usr/bin/timeout --kill-after=2s 10s. Expect strict response evidence, CLOSE_SERVICE, SHUTDOWN, optional MESSAGE_AVAILABLE consumed during drain, exactly one CLOSED, AWAIT=0, single-thread query lifecycle and close, normalized value and RC=0. Check journal and module/device metadata. Stop on first failure; no hardware fault injection, no cyclic collection. Nonzero sticky semantics and cross-kernel compatibility remain open.
