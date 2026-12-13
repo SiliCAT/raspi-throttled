@@ -36,8 +36,9 @@ GCMD FOURCC 0x47434d44, service version/min 1, client is_open=1/is_vchi=1. Fixed
 | D03.A04 | GCMD service lifecycle | accepted, Run #4 and host |
 | D03.A05 | Completion/event regression and safe negative tests | accepted, five host rounds |
 | D03.A06 | Fixed query / raw response evidence | accepted, CI and host |
-| D03.A07 | Strict parser and fail-closed normalized result | implementation; CI and host pending |
-| D03.A08-A09 | Timeout/transport error-path and full reference regression | pending |
+| D03.A07 | Strict parser and fail-closed normalized result | accepted, CI and host |
+| D03.A08 | Receive deadline and offline error-path tests | implementation; CI and host pending |
+| D03.A09 | Full reference regression and remaining lifecycle error paths | pending |
 | D03.B | Single-thread minimization | pending |
 | D04 | Compare with matching kernel module including sticky semantics | pending |
 | D05 | Product and collector integration | pending |
@@ -160,3 +161,19 @@ Freeze a narrow admission grammar from the observed frame: four zero status byte
 make check runs the shared parser against 26 offline cases (observed zero, synthetic nonzero/current/history/unknown bits, max uint32, malformed status/prefix/length/hex/terminator, null pointers). Synthetic cases do not establish firmware bit semantics. CI never opens the device. The test executable is not shipped in the artifact. External timeout remains the required guard; internal deadline and transport-error injection remain A08-A09 work, not covered by A07. No production fault injection.
 
 After new artifact verification, rerun --abi, --probe, --connect, --service. Then one --query under the same sudo -n /usr/bin/timeout --kill-after=2s 10s guard. Expect raw evidence and [PASS] GCMD response validated, normal teardown, then throttled_value=0x00000000 if the firmware again returns zero, RC=0. Check kernel journal and module/device metadata. Stop on failure. No cyclic collection or claim of historical bit equivalence.
+
+## D03.A07 acceptance (2026-12-13)
+
+- CI run 49138120156, commit 3a54afad274a532eced6718fea0549fcea03bd35, artifact 16686327459. CI logged all 26 parser cases PASS and seven manifest checks OK. Host binary SHA256 reported as 1f42d5af3bb2b2381b09770ff0f5af4fc74e99b48b1d9161a8918b7da5f33768.
+- Host --abi, --probe, --connect, --service and --query RC=0. Handle 0x0000c001; raw 18-byte response unchanged, strict parser PASS; normal teardown followed by throttled_value=0x00000000.
+- Journal no entries in 30-minute post-test window, module 118784 bytes / reference count 3 and root:root 0600 device unchanged. No real nonzero sticky-bit evidence.
+
+## D03.A08 receive deadline and blocking audit
+
+Linux v6.12 vchiq_dev.c: vchiq_ioc_dequeue_message returns -EWOULDBLOCK when blocking=0 and the message queue is empty; otherwise it copies one message and returns its length. Blocking dequeue waits interruptibly. CONNECT waits for shared transport, CREATE_SERVICE for ACK/NAK, QUEUE_MESSAGE uses QMFLAGS_IS_BLOCKING, CLOSE_SERVICE waits for service removal and close acknowledgement, SHUTDOWN removes services, AWAIT_COMPLETION waits for events, pthread_join waits for worker. vchiq_release uses wait_for_completion without interruptible suffix. Sources: vchiq_dev.c lines 135-286, 596-740, 1207-1313; vchiq_core.c lines 2473-2510, 2945-3100, 3217-3258. These paths do not guarantee a hard process deadline.
+
+Only change receive policy: after the single successful QUEUE_MESSAGE, use blocking=0 and a 2000 ms CLOCK_MONOTONIC deadline with 10 ms sleeps (bounded by remaining budget). Only empty queue EAGAIN/EWOULDBLOCK may repeat dequeue. No retransmission; EINTR and other errors fail closed. A late response is rejected; then attempt existing normal teardown. Deadline bounds the polling loop, not an ioctl stalled in the kernel or later teardown. Retain external timeout 10s/kill-after=2s. No signals, thread cancellation, driver unload or production fault injection. The deadline values are experimental defaults, not measured firmware latency guarantees.
+
+make check adds ten deterministic fake-clock/dequeue/sleep cases: immediate/delayed reply, empty queue deadline, late reply, EIO/EINTR/ENOTCONN, interrupted sleep, clock failure, and zero-length result passed to strict parser. They exercise the shared receive policy, not real ioctl failure injection. Existing 26 parser cases and ABI regression unchanged. Full lifecycle fault injection and process-level output gating remain separate work. Test executables not shipped.
+
+Host: verify new artifact, rerun --abi/--probe/--connect/--service, then one --query with outer timeout. Expect [INFO] DEQUEUE_MESSAGE nonblocking deadline=2000 ms, valid raw response and normalized value after teardown, RC=0. MESSAGE_AVAILABLE may appear because receive no longer sets blocking dequeue_pending. Review journal and module/device state. Do not induce firmware failure on production or retry a failed transaction.

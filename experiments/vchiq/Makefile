@@ -6,13 +6,17 @@ LDFLAGS = -static
 .PHONY: all check clean
 all: gcmd-reference
 
-gcmd-reference: gcmd-reference.c vchiq_abi.h gcmd-response.h
+gcmd-reference: gcmd-reference.c vchiq_abi.h gcmd-response.h gcmd-receive.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ gcmd-reference.c
 
 test-response: tests/test-response.c gcmd-response.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/test-response.c
 
-check: gcmd-reference test-response
+test-receive: tests/test-receive.c gcmd-receive.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ tests/test-receive.c
+
+check: gcmd-reference test-response test-receive
+	./test-receive
 	./test-response
 	./gcmd-reference --abi > abi.txt
 	diff -u tests/expected-abi.txt abi.txt
@@ -20,4 +24,4 @@ check: gcmd-reference test-response
 	@rc=0; ./gcmd-reference --invalid >/dev/null 2>&1 || rc=$$?; test "$$rc" -eq 2
 
 clean:
-	rm -f gcmd-reference abi.txt test-response
+	rm -f gcmd-reference abi.txt test-response test-receive

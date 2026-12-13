@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* D03.A07: strict response validation after a single fixed GCMD query. */
+/* D03.A08: bounded nonblocking receive after a single fixed GCMD query. */
 #define _POSIX_C_SOURCE 200809L
 #include "vchiq_abi.h"
 #include "gcmd-response.h"
+#include "gcmd-receive.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <fcntl.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 static void print_abi(void)
 {
@@ -119,6 +121,36 @@ static void fatal_lifecycle(const char *stage, int error)
 
 /* One fixed command. Keep the CREATE_SERVICE use reference until close.
    Preserve raw diagnostics; normalize only after validated teardown. */
+struct receive_context {
+    int fd;
+    struct vq_dequeue_message *request;
+};
+
+static int receive_now(void *opaque, uint64_t *ms)
+{
+    (void)opaque;
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+        return -errno;
+    *ms = (uint64_t)ts.tv_sec * 1000U + (uint64_t)ts.tv_nsec / 1000000U;
+    return 0;
+}
+
+static int receive_dequeue(void *opaque)
+{
+    struct receive_context *ctx = opaque;
+    int n = ioctl(ctx->fd, VQ_DEQUEUE_MESSAGE, ctx->request);
+    return n < 0 ? -errno : n;
+}
+
+static int receive_sleep(void *opaque, unsigned int ms)
+{
+    (void)opaque;
+    struct timespec ts = {.tv_sec = ms / 1000U,
+                          .tv_nsec = (long)(ms % 1000U) * 1000000L};
+    return nanosleep(&ts, NULL) == 0 ? 0 : -errno;
+}
+
 static int query_throttled(int fd, uint32_t handle, uint32_t *value)
 {
     static const char command[] = "get_throttled";
@@ -131,7 +163,7 @@ static int query_throttled(int fd, uint32_t handle, uint32_t *value)
     };
     unsigned char response[4088] = {0};
     struct vq_dequeue_message receive = {
-        .handle = handle, .blocking = 1,
+        .handle = handle, .blocking = 0,
         .bufsize = sizeof(response), .buf = response,
     };
 
@@ -142,10 +174,16 @@ static int query_throttled(int fd, uint32_t handle, uint32_t *value)
         return 1;
     }
     puts("[PASS] QUEUE_MESSAGE");
-    puts("[INFO] DEQUEUE_MESSAGE");
+    printf("[INFO] DEQUEUE_MESSAGE nonblocking deadline=%u ms\n",
+           GCMD_RESPONSE_TIMEOUT_MS);
     fflush(stdout);
-    int n = ioctl(fd, VQ_DEQUEUE_MESSAGE, &receive);
+    struct receive_context ctx = {.fd = fd, .request = &receive};
+    const struct gcmd_receive_ops ops = {
+        receive_now, receive_dequeue, receive_sleep
+    };
+    int n = gcmd_receive(&ops, &ctx);
     if (n < 0) {
+        errno = -n;
         perror("VCHIQ DEQUEUE_MESSAGE");
         return 1;
     }
