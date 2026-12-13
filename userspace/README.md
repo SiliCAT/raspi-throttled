@@ -1,6 +1,6 @@
 # raspi-throttled-query — D05 用户态产品候选
 
-Status: D05.01 CLI and D05.02 initial standalone build candidate; CI accepted; initial host acceptance pending. Not a production release. Derived from frozen B05 c93e693006b92770fbd3424110dba01e65667428; phase-one main 1cd6d721a044bd06c7430f47b53b6ed3ddc73093. A/B sources, tests, original kernel module and deployment tools remain unchanged.
+Status: D05.01 CLI and D05.02 initial standalone build candidate; CI and initial host acceptance passed; product executable frozen. Not a production release. Derived from frozen B05 c93e693006b92770fbd3424110dba01e65667428; phase-one main 1cd6d721a044bd06c7430f47b53b6ed3ddc73093. A/B sources, tests, original kernel module and deployment tools remain unchanged.
 
 ## CLI contract
 
@@ -28,4 +28,14 @@ Collector design: use the product as a fixed root-owned query source, preserve e
 
 Run 49170191607, source 226e59addee51c604c504cc3012b1751a44d7c68, 84 frozen A/B cases plus 32 product cases = 116/116 PASS. A/B SHA256 checks matched exactly. Artifact 16699716186 ZIP 332058 bytes SHA256 475361e684b6e0df06ddbf5bdbd1cf6ace1f978c4ca64acb010f10d1f18ef875; independent ZIP/7-entry manifest verification passed. Product 710544 bytes SHA256 f4982f95d44f24e80345cc62ebbf61cd461e71b7c685e4757bd8f112ccddc2db, ELF64 LE AArch64 static, unstripped, BuildID 118716a6147bc070d5ce0024ce783ecbb9bd136f, no INTERP or dynamic section. 160 bytes smaller than B05; no size optimization/toolchain change planned.
 
-Use tests/d05-host-regression.sh with the exact product and frozen B05. Verify artifact first. Three product/reference pairs PB/BP/PB, one-second spacing, no retries. Product successful stdout must equal exactly 11 bytes (0x + eight lowercase hex digits + LF), stderr empty; validate invalid args and denied unprivileged access. Preserve sequential values even if different, inspect journal manually. No installation, collector changes, module load or deliberate nonzero state. Host verification pending, D05.03/D05.04 and D06 remain separate.
+Use tests/d05-host-regression.sh with the exact product and frozen B05. Verify artifact first. Three product/reference pairs PB/BP/PB, one-second spacing, no retries. Product successful stdout must equal exactly 11 bytes (0x + eight lowercase hex digits + LF), stderr empty; validate invalid args and denied unprivileged access. Preserve sequential values even if different, inspect journal manually. No installation, collector changes, module load or deliberate nonzero state. Host verification completed below; D05.03/D05.04 and D06 remain separate.
+
+## D05.02 host acceptance and product freeze (2026-12-13)
+
+Host verified exact product SHA256 f4982f95d44f24e80345cc62ebbf61cd461e71b7c685e4757bd8f112ccddc2db, 710544 bytes, file reports ELF64 LSB aarch64 static unstripped, GNU/Linux 3.7.0 note (not a demonstrated minimum runtime kernel), BuildID 118716a6147bc070d5ce0024ce783ecbb9bd136f. B05 reference 710704 bytes, frozen SHA unchanged. Running 6.12.121+deb13-arm64. Script ceba03f4acb9f196c70fe2814e26fb5f610e21de passed help RC=0, invalid --query/--invalid RC=2 empty stdout, unprivileged EACCES RC=1 empty stdout. Three PB/BP/PB pairs, all six reads RC=0 and 0x00000000; P exactly 11 bytes and empty stderr each time. B handles 0x00026001, 0x00027001, 0x0002a001, raw frame 000000007468726f74746c65643d30783000, successful close/shutdown/drain. Post-probe passed, module refs 3, 0600 root:root a:104, taint 13313 and mailbox reference absent unchanged, no kernel journal entries. Normal-zero equivalence only.
+
+Second CI 49173493183 at ceba03f4acb9f196c70fe2814e26fb5f610e21de passed 116/116 and A/B SHA gates. Artifact 16700777970 ZIP 332658 bytes SHA256 89c70e4d47465374aa0a10c3619dd30cd7a27cb239bbe400de4e3b34706f7ed0, independently checked ZIP and all seven manifest entries. Product exact same 710544-byte SHA as first artifact and host. Freeze product source 226e59addee51c604c504cc3012b1751a44d7c68, both A/B references and shared headers. D06 must test the identical product binary; retain trusted artifact locally because Actions retention is 30 days. No automatic rebuild on kernel upgrade.
+
+## D05.03 deployment and collector boundary
+
+See [deployment.md](deployment.md). D05.03a proposes simple independent file installation and standalone verification; D05.03b requires review of actual local collector, systemd service and timer before integration. D05.04 integrated validation remains pending. No installation or collector switch performed here. D04.05 deferred to naturally occurring nonzero evidence; D06 deferred to next planned kernel change or separate lab. Neither is declared passed.
