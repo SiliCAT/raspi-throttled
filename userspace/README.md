@@ -1,6 +1,6 @@
 # raspi-throttled-query — D05 用户态产品候选
 
-Status: D05.01 CLI and D05.02 initial standalone build candidate; CI and initial host acceptance passed; product executable frozen. Not a production release. Derived from frozen B05 c93e693006b92770fbd3424110dba01e65667428; phase-one main 1cd6d721a044bd06c7430f47b53b6ed3ddc73093. A/B sources, tests, original kernel module and deployment tools remain unchanged.
+Status: D05.01 CLI and D05.02 initial standalone build candidate; CI, standalone host acceptance and initial collector integration passed; product executable frozen and in use on Raspi4. No formal GitHub Release yet. Derived from frozen B05 c93e693006b92770fbd3424110dba01e65667428; phase-one main 1cd6d721a044bd06c7430f47b53b6ed3ddc73093. A/B sources, tests, original kernel module and deployment tools remain unchanged.
 
 ## CLI contract
 
@@ -38,4 +38,12 @@ Second CI 49173493183 at ceba03f4acb9f196c70fe2814e26fb5f610e21de passed 116/116
 
 ## D05.03 deployment and collector boundary
 
-See [deployment.md](deployment.md). D05.03a proposes simple independent file installation and standalone verification; D05.03b requires review of actual local collector, systemd service and timer before integration. D05.04 integrated validation remains pending. No installation or collector switch performed here. D04.05 deferred to naturally occurring nonzero evidence; D06 deferred to next planned kernel change or separate lab. Neither is declared passed.
+See [deployment.md](deployment.md). D05.03a independent binary installation and D05.03b collector integration implemented on Raspi4; D05.04 initial host-to-node_exporter acceptance passed below. D04.05 deferred to naturally occurring nonzero evidence; D06 deferred to next planned kernel change or separate lab. Neither is declared passed.
+
+## D05.03–D05.04 initial integrated host acceptance (2026-12-14)
+
+Collector maintained separately in [SiliCAT/rpi-metrics](https://github.com/SiliCAT/rpi-metrics/commit/8936bb23550b1650de3ef6ba51d3494264fe6686), base 662360a2703194bd795735683a6c84ea25eecb9d. Only collector, component installer and two READMEs changed. Default no-argument source now /usr/local/bin/raspi-throttled-query, with timeout -k 1s 4s; explicit two-argument file input retained. Existing status/hex validation, atomic textfile replacement, eight condition samples, raw value and read_success semantics unchanged. On failure publish only read_success=0; no implicit zero or sysfs fallback. Bash command substitution strips trailing newlines; byte-exact output was validated separately in D05.02. Service, timer (15s), uninstall and top-level deploy remain unchanged. Installer checks executable presence but does not install the product.
+
+User report from Raspi4: installed product SHA256 f4982f95d44f24e80345cc62ebbf61cd461e71b7c685e4757bd8f112ccddc2db matched frozen version. Local collector and install.sh matched the intended revised source. At 11:49 EST, sudo bash install.sh succeeded; timer was loaded, disabled, inactive. Manual oneshot completed successfully; service journal showed normal start/deactivation/finish. Textfile /var/lib/node_exporter/textfile/raspi_throttled.prom contained read_success=1, raw=0 and all eight current/historical samples=0. Timer started successfully, LAST 11:50:15 and NEXT 11:50:30 EST; node_exporter http://127.0.0.1:9100/metrics returned all ten expected samples with same values. systemctl enable created timers.target.wants symlink. Initial installation, single collection, scheduled activation, local exporter publication and enable configuration accepted. No product source changes or rebuild required for deployment.
+
+Scope: this establishes initial integrated operation on current host, not sustained reliability, actual reboot persistence, second installation/upgrade/uninstall on the new collector, live nonzero/failed firmware behavior, central Prometheus scrape or Grafana rendering. D05 active initial host delivery accepted; remaining observations can occur during ordinary operation. D04.05 and D06 remain explicitly open; no deliberate fault or special production reboot. Preserve exact deployed SHA locally; later CI artifacts are not automatically accepted as replacements. No formal Release or branch merge performed by this archive.

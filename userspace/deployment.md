@@ -1,6 +1,6 @@
 # D05.03 — deployment and collector boundary
 
-Status: proposed, standalone product validated, installed path and collector integration not yet tested.
+Status: standalone product validated; installed binary SHA and initial collector-to-node_exporter integration accepted on Raspi4, 2026-12-14. See README.md for scope and outstanding observations.
 
 ## D05.03a — standalone installation
 
@@ -15,3 +15,7 @@ Review current local collector and service/timer before any change. Determine ac
 ## D05.04 and later
 
 Test standalone deployment, collector success and safe failure using offline/mock inputs first, then an explicitly approved host cutover and post-test metric/journal verification if semantic risk is accepted. No production fault induction. D04.05 requires natural nonzero comparison evidence; D06 requires same SHA on a distinct kernel. Do not imply these passed or require a special production reboot.
+
+## Implemented integration and evidence
+
+Collector change: SiliCAT/rpi-metrics commit 8936bb23550b1650de3ef6ba51d3494264fe6686. Independent binary /usr/local/bin/raspi-throttled-query SHA verified against frozen product. Component installer succeeded without starting timer; manual oneshot published ten metrics including read_success=1; timer start showed 15-second planned interval; local node_exporter exposed ten samples; persistent enable symlink created. Central scrape, dashboard, repeat installation, new-collector removal, actual reboot, long-running observation and nonzero semantics not established by this initial log. No extra services or device permission changes are required by the new collector source. Retain standalone product when removing collector. D04.05 and D06 remain open.
